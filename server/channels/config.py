@@ -49,10 +49,10 @@ class ChannelsConfig(BaseModel):
         return value
 
 
-TEMPLATE = '''# Message channels (Telegram / Feishu bots) that talk to a Claude agent or Chat assistant session.
+TEMPLATE = '''# Message channels (Telegram bots) that talk to a Claude agent or Chat assistant session.
 # [[channels]] id, name, type, enabled, target_kind (agent | assistant), target_id, session_id, allow_from, stream,
 # show_thinking, show_tools, timestamp, and a [channels.settings] table for the type
-# (telegram: token, proxy; feishu: app_id, app_secret, domain).
+# (telegram: token, proxy).
 # [prompts] maps "<target_kind>:<target_id>" to the prompt injected into bound sessions ("" = built-in).
 '''
 

@@ -12,7 +12,7 @@ export interface SettingsModule { key: string; title: string; hint: string; icon
 export const MODULES: SettingsModule[] = [
   { key: 'chat', title: 'Chat', hint: 'Model providers, defaults, titles, files and memory, MCP servers', icon: IconChat },
   { key: 'agents', title: 'Agents', hint: 'Claude Code CLI, defaults, models, built-in tools, ACP', icon: IconAgents },
-  { key: 'channels', title: 'Channels', hint: 'Telegram and Feishu bots that talk to an agent or assistant', icon: IconChannel, direct: 'channels' },
+  { key: 'channels', title: 'Channels', hint: 'Telegram bots that talk to an agent or assistant', icon: IconChannel, direct: 'channels' },
   { key: 'groupchat', title: 'Group chat', hint: 'Default group prompt, hop and round limits', icon: IconUsers, direct: 'groupchat' },
   { key: 'automations', title: 'Automations', hint: 'Scripts directory, interpreters, webhook secret', icon: IconAutomation, direct: 'automations' },
   { key: 'workflow', title: 'Workflow', hint: 'Run history, plugins, environment', icon: IconLayers, direct: 'workflow' },

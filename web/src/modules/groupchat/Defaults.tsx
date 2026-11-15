@@ -5,7 +5,7 @@ import { SettingsFrame } from '../settings/Frame'
 import { toast, toastError } from '../../lib/store'
 import { gcApi, type Defaults } from './api'
 
-export const PROMPT_VARS = '{group} group name, {me} the member, {members} the other members, {mode} the mode rules, {platform} web, Telegram or Feishu.'
+export const PROMPT_VARS = '{group} group name, {me} the member, {members} the other members, {mode} the mode rules, {platform} web or Telegram.'
 
 export function GroupchatDefaults({ title }: { title: string }) {
   const [d, setD] = useState<Defaults | null>(null)

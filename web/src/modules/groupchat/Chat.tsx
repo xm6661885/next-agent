@@ -172,7 +172,7 @@ function MessageView({ m, member, onOpen, onMenu }: { m: Message; member?: Membe
     return (
       <div class="gc-msg me">
         <div class="gc-body">
-          <div class="gc-meta"><span class="t">{time}</span>{m.source && m.source !== 'web' && <span class="gc-src">{m.source === 'feishu' ? 'Feishu' : 'Telegram'}</span>}<span class="n">{name}</span></div>
+          <div class="gc-meta"><span class="t">{time}</span>{m.source && m.source !== 'web' && <span class="gc-src">Telegram</span>}<span class="n">{name}</span></div>
           {m.text && <div class="gc-bubble user">{m.text}</div>}
           <Atts list={m.attachments} />
         </div>

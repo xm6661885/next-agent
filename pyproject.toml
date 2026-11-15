@@ -17,7 +17,6 @@ dependencies = [
   "aiosqlite>=0.22.1",
   "simpleeval>=1.0.8",
   "croniter>=6.0.0",
-  "lark-oapi>=1.7.5",
 ]
 
 [dependency-groups]

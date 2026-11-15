@@ -12,8 +12,8 @@ is the core (auth, paths, TOML store helpers, global event feed) and a few narro
 | Built-in MCP | `server/builtin/` | settings pages + tool cards in the Claude chat | `data/config/agents.toml` (`builtin_mcp`) | none |
 | Chat | `server/chat/` | `web/src/modules/chat` | `data/config/chat.toml` | `data/chat/` (sessions/messages/uploads; `assistants/<aid>/files/`; `memory/<aid>.json`) |
 | Workflow | `server/workflow/` (core/extra/user cards, HTTP triggers) | `web/src/modules/workflow` | `data/config/workflow.toml` | `data/workflow/` (`app.db` incl. per-workflow trigger tokens, `plugins/`, `workspace/`) |
-| Channels | `server/channels/` (Telegram / Feishu bots -> one Claude agent or Chat assistant session each) | Settings > Channels, agent settings | `data/config/channels.toml` | `data/channels/` (`state.json`, `tmp/`) |
-| Messaging (shared) | `server/messaging/` (bot kinds `ChannelKind`/`Incoming`, Telegram, Feishu, `render.py`) used by Channels and GroupChat | | | |
+| Channels | `server/channels/` (Telegram bots -> one Claude agent or Chat assistant session each) | Settings > Channels, agent settings | `data/config/channels.toml` | `data/channels/` (`state.json`, `tmp/`) |
+| Messaging (shared) | `server/messaging/` (bot kinds `ChannelKind`/`Incoming`, Telegram, `render.py`) used by Channels and GroupChat | | | |
 | GroupChat | `server/groupchat/` (config, store, `room.py` scheduler + IM bots, service, routes) | `web/src/modules/groupchat` (More tab) | `data/config/groupchat.toml` | `data/groupchat/<gid>/` (`messages.jsonl`, `state.json`, `uploads/`), `tmp/` |
 | Automations | `server/automations/` | `web/src/modules/automations` | `data/config/automations.toml` | `data/automations/` |
 | Speech to text | `server/asr/` | More tab | `data/config/asr.toml` | `data/asr/` |

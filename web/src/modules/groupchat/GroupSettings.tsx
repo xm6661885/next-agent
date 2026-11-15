@@ -195,11 +195,11 @@ export function GroupSettings({ gid }: { gid?: string }) {
             {d.platform && <>
               <div class="row"><span class="label"><span class="hint">
                 Every member needs its own {platform?.label || d.platform} bot (tap a member above). Add all bots to one group chat.{' '}
-                {d.platform === 'telegram' ? 'Telegram bots must have privacy mode disabled (BotFather /setprivacy) to see every message.' : 'Feishu bots need the permission to read all group messages.'}
+                Telegram bots must have privacy mode disabled (BotFather /setprivacy) to see every message.
                 {' '}Otherwise only @mentions reach them.
               </span></span></div>
               <label class="field"><span class="flabel">Allowed user IDs</span>
-                <textarea class="textarea mono" rows={3} value={d.allow} placeholder={d.platform === 'feishu' ? 'ou_xxxxxxxx' : '12345678'} spellcheck={false} onInput={(e) => set('allow', val(e))} />
+                <textarea class="textarea mono" rows={3} value={d.allow} placeholder={'12345678'} spellcheck={false} onInput={(e) => set('allow', val(e))} />
                 <span class="fhint">One per line or separated by commas. Empty means nobody; * allows everyone. Others get their ID back once.</span>
               </label>
               <label class="field"><span class="flabel">Chat ID</span>

@@ -33,7 +33,7 @@ members get them as session uploads (images as image blocks); others get the abs
 Injected into every member: appended to the system prompt for Claude agents and Chat assistants (same mechanism as the
 channel prompt), prepended to the first delivered message for More Agents. Template = group `prompt`, else
 `[defaults].prompt`, else the built-in one. Variables: `{group}`, `{me}`, `{members}` (one line per other member:
-`- @Name (Claude agent | coding agent | chat assistant[, host][, Telegram bot @x]): description`), `{mode}` (mode rules sentence), `{platform}` (`web`, `Telegram`, `Feishu`).
+`- @Name (Claude agent | coding agent | chat assistant[, host][, Telegram bot @x]): description`), `{mode}` (mode rules sentence), `{platform}` (`web`, `Telegram`).
 Built-in:
 ```
 # Group chat
@@ -80,8 +80,8 @@ their partial text with `status: "stopped"` (removed when empty).
 A Claude member that waits for a permission / question / plan answer shows `activity: "waiting"`; the web group page
 links to the member session to answer it. In IM the member's bot posts "Waiting for approval in the web console."
 
-## IM mode (Telegram / Feishu)
-A group may have `platform = "telegram" | "feishu"`. Then **every member must have its own bot** configured in the
+## IM mode (Telegram)
+A group may have `platform = "telegram"`. Then **every member must have its own bot** configured in the
 group (`members[].bot`, same settings as the channel type; independent of `channels.toml`). All bots join one IM
 group chat.
 - Each member bot runs while the group is enabled. Bot kinds come from `server/messaging/`.
@@ -93,9 +93,8 @@ group chat.
 - Outbound: a member's reply is sent by its own bot (Markdown converted, split, `<send-file>` tags honoured). While a
   member works its bot shows typing. System messages are sent by the host's bot. A user message typed in the web UI is
   mirrored to IM by the host's bot as `[web] text`.
-- `user_name` is the Telegram username (Feishu events carry no name: empty, shown as "User").
-- Telegram bots only see all group messages with privacy mode disabled (BotFather `/setprivacy`); Feishu bots need the
-  "read all group messages" permission. Otherwise only @mentions reach them. The settings UI says so.
+- `user_name` is the Telegram username.
+- Telegram bots only see all group messages with privacy mode disabled (BotFather `/setprivacy`). Otherwise only @mentions reach them. The settings UI says so.
 - IM commands: `/stop [name]`, `/help`.
 
 ## Config: `data/config/groupchat.toml`
@@ -114,7 +113,7 @@ host = "alice"       # member id; mention mode
 prompt = ""          # "" = defaults.prompt
 max_hops = 0         # 0 = defaults
 max_rounds = 0       # 0 = defaults
-platform = ""        # "" (web only) | telegram | feishu
+platform = ""        # "" (web only) | telegram
 chat_id = ""         # one IM chat id (no wildcards); "" = learned from the first allowed message. Other chats get "This bot belongs to ..." once
 allow_from = []      # IM user ids allowed to talk; "*" = everyone; empty = nobody
 created_at = "..."
@@ -127,7 +126,7 @@ ref = "claude"       # Claude agent id (not _temp) | More Agents agent id | Chat
 name = ""            # display name; "" = the referenced entity's name
 description = ""     # shown to the other members
 session_id = ""      # backing session; "" = created on the first turn
-[groups.members.bot] # required when platform != ""; telegram: token, proxy; feishu: app_id, app_secret, domain
+[groups.members.bot] # required when platform != ""; telegram: token, proxy
 token = "..."
 ```
 
@@ -142,7 +141,7 @@ token = "..."
 ```jsonc
 {"id": "hex", "ts": "ISO", "role": "user" | "member" | "system",
  "member": "alice" | null, "text": "...", "attachments": [{"id","name","mime","size","is_image","url","path"}],
- "source": "web" | "telegram" | "feishu", "user_name": "Alex" /* IM sender; "" for web */,
+ "source": "web" | "telegram", "user_name": "Alex" /* IM sender; "" for web */,
  "status": "streaming" | "done" | "stopped" | "error",   // member messages; others "done"
  "activity": "" | "thinking" | "tool:<name>" | "waiting", // live while streaming
  "session_id": "..." /* member messages: backing session */, "error": "",

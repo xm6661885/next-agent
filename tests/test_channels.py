@@ -130,7 +130,7 @@ def test_channel_routes(logged):
     assert logged.post('/api/channels', json={'target_id': 'nobody'}).status_code == 422
     assert logged.post('/api/channels', json={'target_kind': 'assistant', 'target_id': '_default'}).status_code == 422
     listing = logged.get('/api/channels').json()
-    assert 'claude' in [t['id'] for t in listing['targets']['agents']] and {t['type'] for t in listing['types']} == {'telegram', 'feishu'}
+    assert 'claude' in [t['id'] for t in listing['targets']['agents']] and {t['type'] for t in listing['types']} == {'telegram'}
     sid = logged.post('/api/agents/claude/sessions', json={}).json()['id']
     patched = logged.patch('/api/channels/my-bot', json={'session_id': sid, 'settings': {'proxy': 'http://p'}}).json()
     assert patched['session_id'] == sid and patched['settings'] == {'token': 'abc', 'proxy': 'http://p'}

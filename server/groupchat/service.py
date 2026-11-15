@@ -6,7 +6,7 @@ from .room import MODULES, Room
 from .store import GroupStore
 
 log = logging.getLogger(__name__)
-PLATFORMS = {'': 'web', 'telegram': 'Telegram', 'feishu': 'Feishu'}
+PLATFORMS = {'': 'web', 'telegram': 'Telegram'}
 
 
 class GroupService:

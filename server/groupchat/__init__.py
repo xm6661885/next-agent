@@ -1,4 +1,4 @@
-"""Group chats of Claude agents, More Agents and Chat assistants, on the web and in Telegram / Feishu groups."""
+"""Group chats of Claude agents, More Agents and Chat assistants, on the web and in Telegram groups."""
 def mount(app, core):
     from .routes import router
     from .service import GroupService

@@ -36,7 +36,7 @@ class ChannelKind:
     Incoming.mentions contains for this bot.
     Text is passed as `html` (the service's limited HTML: b, i, code, pre, a, blockquote) plus a `plain` fallback.
     Buttons are rows of (label, data) with data at most 32 ASCII chars. `live=True` marks a message that will be
-    edited while a reply streams (Feishu sends it as a card).
+    edited while a reply streams.
     """
     type = ''
     label = ''

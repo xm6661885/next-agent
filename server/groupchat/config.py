@@ -58,7 +58,7 @@ class Group(BaseModel):
     prompt: str = ''
     max_hops: int = Field(default=0, ge=0)
     max_rounds: int = Field(default=0, ge=0)
-    platform: Literal['', 'telegram', 'feishu'] = ''
+    platform: Literal['', 'telegram'] = ''
     chat_id: str = ''
     allow_from: list[str] = Field(default_factory=list)
     created_at: str = Field(default_factory=now)
@@ -109,9 +109,9 @@ class GroupChatConfig(BaseModel):
 TEMPLATE = '''# Group chats: several members (kind agent | more_agent | assistant) talk with the user in one conversation.
 # [defaults] prompt ("" = built-in), max_hops, max_rounds.
 # [[groups]] id, name, enabled, mode (mention | sequential | parallel | free), host, prompt, max_hops, max_rounds,
-# platform ("" | telegram | feishu), chat_id, allow_from, and [[groups.members]] id, kind, ref, name, description,
-# session_id, with a [groups.members.bot] table when platform is set (telegram: token, proxy; feishu: app_id,
-# app_secret, domain). See docs/protocol-groupchat.md.
+# platform ("" | telegram), chat_id, allow_from, and [[groups.members]] id, kind, ref, name, description,
+# session_id, with a [groups.members.bot] table when platform is set (telegram: token,
+# proxy). See docs/protocol-groupchat.md.
 '''
 
 

@@ -1,4 +1,4 @@
-// Settings > Channels: chat-app bots (Telegram, Feishu) bound to a Claude agent or a Chat assistant. Mirrors docs/protocol-channels.md.
+// Settings > Channels: chat-app bots (Telegram) bound to a Claude agent or a Chat assistant. Mirrors docs/protocol-channels.md.
 
 import { useEffect, useState } from 'preact/hooks'
 import { SettingsFrame } from '../settings/Frame'
@@ -142,9 +142,9 @@ export function ChannelsSettings({ title }: { title: string }) {
             </label>
           ))}
           <label class="field"><span class="flabel">Allowed sender IDs</span>
-            <textarea class="textarea mono" rows={3} value={draft.allow} placeholder={draft.type === 'feishu' ? 'ou_xxxxxxxx' : '12345678'} spellcheck={false}
+            <textarea class="textarea mono" rows={3} value={draft.allow} placeholder={'12345678'} spellcheck={false}
               onInput={(e) => set('allow', val(e))} />
-            <span class="fhint">One ID per line, or separated by commas (Feishu uses open_ids). Empty means nobody can talk to the bot; * allows everyone. A sender who is not listed gets their ID back once, so you can add it here.</span>
+            <span class="fhint">One ID per line, or separated by commas. Empty means nobody can talk to the bot; * allows everyone. A sender who is not listed gets their ID back once, so you can add it here.</span>
           </label>
           <div class="row"><span class="label">Enabled</span><Switch on={draft.enabled} onChange={(v) => set('enabled', v)} label="Enabled" /></div>
           <div class="row"><span class="label">Stream replies<span class="hint">Edit one message while the turn runs instead of showing typing and a final reply.</span></span>

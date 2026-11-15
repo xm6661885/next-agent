@@ -46,7 +46,7 @@ export function GroupList() {
                     <span class="label">
                       <span class={`session-title ${g.unread ? 'unread' : ''}`}>{g.running && <Spark size={14} />} {g.name}</span>
                       <span class="hint gc-preview">{preview(g)}</span>
-                      <span class="hint">{modeLabel(g.mode)} · {g.members.length} member{g.members.length === 1 ? '' : 's'}{g.platform ? ` · ${g.platform === 'feishu' ? 'Feishu' : 'Telegram'}` : ''}{g.enabled ? '' : ' · Off'}</span>
+                      <span class="hint">{modeLabel(g.mode)} · {g.members.length} member{g.members.length === 1 ? '' : 's'}{g.platform ? ` · Telegram` : ''}{g.enabled ? '' : ' · Off'}</span>
                     </span>
                     <span class="session-meta">{g.unread && <span class="unread-dot" aria-label="Unread" />}{g.last_message ? relTime(g.last_message.ts) : ''}</span>
                   </button>

@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from .config import Defaults, Group, Member, slug, write
 
 EDITABLE = {'name', 'enabled', 'mode', 'host', 'prompt', 'max_hops', 'max_rounds', 'platform', 'chat_id', 'allow_from', 'members'}
-REQUIRED_BOT = {'telegram': ('token',), 'feishu': ('app_id', 'app_secret')}
+REQUIRED_BOT = {'telegram': ('token',)}
 UPLOAD_LIMIT = 50 * 1024 * 1024
 
 

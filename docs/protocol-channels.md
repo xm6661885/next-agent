@@ -1,7 +1,7 @@
 # Channels protocol
 
-Message channels let a chat app talk to a Claude agent session or a Chat assistant session. Types: Telegram and
-Feishu. Code: `server/channels/`; the bot implementations (`ChannelKind`, `render.py`) live in the shared package
+Message channels let a chat app talk to a Claude agent session or a Chat assistant session. Types: Telegram.
+Code: `server/channels/`; the bot implementations (`ChannelKind`, `render.py`) live in the shared package
 `server/messaging/` because GroupChat (`protocol-groupchat.md`) runs bots too.
 A channel is bound to one target: a named Claude agent (never `_temp`) or a Chat assistant (never `_default`), and one
 of its sessions.
@@ -10,9 +10,9 @@ of its sessions.
 - `config.py`: `data/config/channels.toml` (also in the raw config editor as `channels`).
 - `server/messaging/base.py`: `ChannelKind`, the interface every type implements (`run`, `send_text`, `edit_text`,
   `delete`, `send_file`, `typing`, `answer_callback`) and `Incoming` (also carries `message_id` and `mentions`, the bot
-  identities (`ChannelKind.mention_id`: Telegram `@username` lowercased, Feishu open_id) @mentioned or replied to).
-  `send_text(..., live=True)` marks a streamed message (Feishu sends it as a card so it can be edited). `server/messaging/kinds/__init__.py` registers types by `type`
-  (`telegram`, `feishu`); add a type by adding a file there. `server/messaging/render.py`: Markdown subset, chunking,
+  identities (`ChannelKind.mention_id`: Telegram `@username` lowercased) @mentioned or replied to).
+  `send_text(..., live=True)` marks a streamed message. `server/messaging/kinds/__init__.py` registers types by `type`
+  (`telegram`); add a type by adding a file there. `server/messaging/render.py`: Markdown subset, chunking,
   `<send-file>` tags.
 - `service.py`: lifecycle, routing, commands, the built-in tool entry point. `relay.py`: forwards turns back to the chat
   (Claude runtimes and Chat runtimes both expose `subscribers`, `items`, `state`). `prompts.py`: permission / question /
@@ -37,7 +37,7 @@ stream = false           # edit one message while the turn runs instead of "typi
 show_thinking = false
 show_tools = false
 timestamp = false   # prefix incoming messages with "[system] YYYY-MM-DD HH:MM:SS Day TZ"
-[channels.settings]      # per type; telegram: token, proxy; feishu: app_id, app_secret, domain (feishu | lark)
+[channels.settings]      # per type; telegram: token, proxy
 token = "123:ABC"
 proxy = "http://127.0.0.1:7890"
 
@@ -70,14 +70,6 @@ fields apply live. Any change asks live CLIs to reconfigure (the prompt and tool
   (images, or UTF-8 text when the assistant's files are on; other files are refused with a notice). The
   `[via <type>]` prefix is part of the stored Chat message text. Chat sessions created by a channel have
   `origin = "channel"`.
-- Feishu: long connection (WebSocket via `lark-oapi`), so no public callback URL. Events `im.message.receive_v1` and
-  card action callbacks. Replies are `post` messages; button prompts and streamed replies are interactive cards (cards
-  can be patched). Images/files go through the upload APIs; inbound resources are downloaded with the message resource
-  API. `allow_from` holds open_ids. In group chats only messages that @mention the bot are handled. Feishu has no
-  typing indicator. REST calls use httpx with a tenant access token; only the long connection uses `lark-oapi`
-  (imported when the first Feishu bot starts, about 135 MB RSS). All Feishu bots share one background thread that
-  runs the SDK's event loop. Required app setup: bot capability, event `im.message.receive_v1` and the card
-  callback `card.action.trigger` in long-connection mode, `im:message` / `im:resource` permissions.
 
 ## REST (auth required)
 | Method | Path | Body / result |
