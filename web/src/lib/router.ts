@@ -42,6 +42,10 @@ export type Route =
   | { name: 'asr' }
   | { name: 'asr-detail'; id: string }
   | { name: 'images' }
+  | { name: 'groupchats' }
+  | { name: 'groupchat'; gid: string }
+  | { name: 'groupchat-settings'; gid: string }
+  | { name: 'new-groupchat' }
   | { name: 'settings' }
   | { name: 'settings-module'; module: string }
   | { name: 'settings-section'; module: string; section: string }
@@ -51,7 +55,7 @@ export function tabOf(r: Route): Tab {
   if (r.name === 'chats' || r.name.startsWith('assistant') || r.name === 'new-assistant' || r.name === 'llm-chat') return 'chat'
   if (r.name.startsWith('automation')) return 'automations'
   if (r.name.startsWith('wf') || r.name === 'workflows') return 'workflow'
-  if (r.name === 'more' || r.name === 'about' || r.name.startsWith('asr') || r.name === 'images' || r.name.startsWith('settings') || r.name === 'memory') return 'more'
+  if (r.name === 'more' || r.name === 'about' || r.name.startsWith('asr') || r.name === 'images' || r.name.startsWith('groupchat') || r.name === 'new-groupchat' || r.name.startsWith('settings') || r.name === 'memory') return 'more'
   if (r.name.startsWith('more-agent')) return 'agents'
   return 'agents'
 }
@@ -91,6 +95,10 @@ export function parse(path: string): Route {
   if (p[0] === 'workflow') return { name: 'workflows' }
   if (p[0] === 'more' && p[1] === 'asr' && p[2]) return { name: 'asr-detail', id: p[2] }
   if (p[0] === 'more' && p[1] === 'asr') return { name: 'asr' }
+  if (p[0] === 'more' && p[1] === 'groups' && p[2] === 'new') return { name: 'new-groupchat' }
+  if (p[0] === 'more' && p[1] === 'groups' && p[2] && p[3] === 'settings') return { name: 'groupchat-settings', gid: p[2] }
+  if (p[0] === 'more' && p[1] === 'groups' && p[2]) return { name: 'groupchat', gid: p[2] }
+  if (p[0] === 'more' && p[1] === 'groups') return { name: 'groupchats' }
   if (p[0] === 'more' && p[1] === 'images') return { name: 'images' }
   if (p[0] === 'more' && p[1] === 'about') return { name: 'about' }
   if (p[0] === 'more' && p[1] === 'memory') return { name: 'memory' }
@@ -138,6 +146,10 @@ export function href(r: Route): string {
     case 'asr': return '/more/asr'
     case 'asr-detail': return `/more/asr/${e(r.id)}`
     case 'images': return '/more/images'
+    case 'groupchats': return '/more/groups'
+    case 'new-groupchat': return '/more/groups/new'
+    case 'groupchat': return `/more/groups/${e(r.gid)}`
+    case 'groupchat-settings': return `/more/groups/${e(r.gid)}/settings`
     case 'settings': return '/settings'
     case 'settings-module': return `/settings/${e(r.module)}`
     case 'settings-section': return `/settings/${e(r.module)}/${e(r.section)}`
@@ -208,7 +220,9 @@ export function parentOf(r: Route): Route {
     case 'settings-section': return { name: 'settings-module', module: r.module }
     case 'settings-module': return { name: 'settings' }
     case 'asr-detail': return { name: 'asr' }
-    case 'settings': case 'about': case 'memory': case 'asr': case 'images': return { name: 'more' }
+    case 'groupchat': case 'new-groupchat': return { name: 'groupchats' }
+    case 'groupchat-settings': return { name: 'groupchat', gid: r.gid }
+    case 'settings': case 'about': case 'memory': case 'asr': case 'images': case 'groupchats': return { name: 'more' }
     default: return { name: 'home' }
   }
 }

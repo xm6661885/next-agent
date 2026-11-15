@@ -22,7 +22,7 @@ def channel_tools(builtin, caller):
         service = channels()
         rows = []
         for c in service.tool_channels(caller['agent_id'], caller['session_id']):
-            chats = list(dict.fromkeys(filter(None, [service.state.get(c.id, {}).get('last_chat'), *c.allow_from])))
+            chats = list(dict.fromkeys(filter(None, [service.state.get(c.id, {}).get('last_chat'), *(u for u in c.allow_from if u != '*')])))
             rows.append(dict(channel_id=c.id, name=c.name, type=c.type, default_chat=chats[0] if chats else '', chats=chats))
         return rows
 

@@ -36,10 +36,13 @@ class AgentBridge:
         return session['id']
 
     async def run_claude(self, agent_id, prompt, *, session_id=None, title='', origin='workflow', parent=None,
-                         cwd=None, overrides=None, extra=None, on_session=None):
+                         cwd=None, overrides=None, extra=None, on_session=None, uploads=()):
+        """`uploads`: session upload records (see `upload`) sent with the prompt, images as image blocks."""
         sid=self._session(agent_id,session_id,title,origin,parent,cwd,overrides,extra)
         if on_session: on_session(sid)
-        return await self.manager.run_turn(sid,prompt)
+        content=self.uploads.build_content(prompt,list(uploads)) if uploads else None
+        keys=('id','name','mime','size','path','url','is_image')
+        return await self.manager.run_turn(sid,prompt,content,[{k:a[k] for k in keys} for a in uploads])
 
     def start_claude(self, agent_id, prompt, *, session_id=None, title='', origin='workflow', parent=None,
                      cwd=None, overrides=None, extra=None):
@@ -69,13 +72,31 @@ class AgentBridge:
 
     async def wait_more(self, session_id): return await self.more().wait_turn(session_id)
 
+    def create_more(self, agent_id, title='', origin='group', cwd=None):
+        """Create a More Agents session (cwd None = the agent's cwd); returns its id."""
+        return self.more().create_session(agent_id,title,origin,cwd=cwd)['id']
+
+    def entities(self):
+        """Named agents of every module: {agent, more_agent, assistant: [{id, name, description, avatar, avatar_url}]}.
+        Excludes the temporary Claude agent and the default Chat assistant."""
+        def row(value, url):
+            get=value.get if isinstance(value,dict) else lambda k: getattr(value,k)
+            return {'id':get('id'),'name':get('name'),'description':get('description') or '','avatar':get('avatar'),
+                    'avatar_url':url.format(get('id')) if get('avatar')=='file' else ''}
+        agents=[row(a,'/api/agents/{}/avatar') for a in self.core.modules['agents'].agents() if a.id!=TEMP_AGENT]
+        more=[row(a,'/api/more-agents/agents/{}/avatar') for a in self.more().agents()] if 'more_agents' in self.core.modules else []
+        chat=[row(a,'/api/chat/assistants/{}/avatar') for a in self.chat().assistants()] if 'chat' in self.core.modules else []
+        return {'agent':agents,'more_agent':more,'assistant':chat}
+
     async def send(self, module, session_id, prompt):
         if module=='more_agents': return await self.more().send(session_id,prompt)
+        if module=='chat': return self.chat().runtime(session_id).deliver(prompt)
         if module!='agents': raise ValueError('Unknown module')
         self.manager.send(session_id,prompt)
 
     async def stop(self, module, session_id):
         if module=='more_agents': return await self.more().stop(session_id)
+        if module=='chat': return await self.chat().interrupt(session_id)
         if module!='agents': raise ValueError('Unknown module')
         runtime=self.manager.get_or_create(session_id)
         if runtime.state in ('running','interrupting'): runtime.submit(('interrupt',))
@@ -83,14 +104,36 @@ class AgentBridge:
 
     def view(self, module, session_id):
         if module=='more_agents': return self.more().view(session_id)
+        if module=='chat': return self.chat().view(session_id)
         if module!='agents': raise ValueError('Unknown module')
         return self.manager.view(session_id)
 
     def items(self, module, session_id):
         if module=='more_agents': return self.more().items(session_id)
+        if module=='chat': return self.chat().items(session_id)
         if module!='agents': raise ValueError('Unknown module')
         runtime=self.manager.get_or_create(session_id)
         return runtime.history_items()+list(runtime.items.items)
+
+    # Live session access for GroupChat: event subscription and in-memory items of a running turn.
+    def live(self, module, session_id):
+        """The runtime; it has `subscribers` (add an asyncio.Queue to get item/delta/patch/state events)."""
+        if module=='more_agents': return self.more().runtime(session_id)
+        if module=='chat': return self.chat().runtime(session_id)
+        if module!='agents': raise ValueError('Unknown module')
+        return self.manager.get_or_create(session_id)
+
+    def live_items(self, module, session_id):
+        """Items of the current runtime (the running turn is at the end); the list may be replaced between calls."""
+        runtime=self.live(module,session_id)
+        return runtime.items if module=='chat' else runtime.items.items
+
+    def waiting(self, module, session_id):
+        """True while the session waits for a permission / question / plan answer."""
+        if module=='chat': return False
+        runtime=self.live(module,session_id)
+        if module=='more_agents': return bool(runtime.permissions or runtime.questions)
+        return bool(runtime.permissions.pending)
 
     # Live Claude session access for message channels (server/channels). Same paths as the chat WebSocket.
     def create_claude(self, agent_id, title='', origin='channel'):
@@ -133,6 +176,45 @@ class AgentBridge:
 
     def permission_reply(self, session_id, pid, decision, message='', answers=None, mode=None):
         return self.manager.get_or_create(session_id).permissions.reply(pid,decision,message,answers,mode)
+
+    # Chat assistant sessions (server/chat public manager), for message channels and group chats.
+    def chat(self):
+        module=self.core.modules.get('chat')
+        if module is None: raise RuntimeError('Chat module unavailable')
+        return module
+
+    def create_chat(self, assistant_id, title='', origin='channel'):
+        """Create an idle session on a named assistant (not `_default`); returns its id."""
+        if assistant_id=='_default': raise ValueError('The default assistant cannot be bound')
+        return self.chat().create_session(assistant_id,title,origin)['id']
+
+    def chat_runtime(self, session_id):
+        """Runtime with `subscribers`, `items` (list), `state` (idle | running)."""
+        return self.chat().runtime(session_id)
+
+    async def upload_chat(self, session_id, name, path):
+        return await self.chat().upload_file(session_id,name,path)
+
+    def deliver_chat(self, session_id, text, uploads=(), prefix=''):
+        """Send, or queue until the running reply ends (Chat cannot steer). `prefix` is part of the stored text.
+        Returns the id of the user item (the same id for messages joined in one queued batch)."""
+        return self.chat().runtime(session_id).deliver(prefix+text if text else prefix.strip(),list(uploads))
+
+    async def control_chat(self, session_id, command, value=None):
+        """command: set_model | set_effort | interrupt."""
+        if command=='interrupt': return await self.chat().interrupt(session_id)
+        if command not in ('set_model','set_effort'): raise ValueError('Unknown command')
+        self.chat().set_override(session_id,command[4:],value)
+
+    def chat_options(self, name):
+        """Choices for /model (provider/model ids) and /effort."""
+        return self.chat().models() if name=='model' else list(self.chat().efforts)
+
+    async def run_chat(self, assistant_id, prompt, *, session_id=None, title='', origin='group', uploads=(), on_session=None):
+        """Run one reply on a Chat session (created when session_id is empty). -> {session_id, text, is_error, error}"""
+        sid=session_id or self.create_chat(assistant_id,title,origin)
+        if on_session: on_session(sid)
+        return await self.chat().run_turn(sid,prompt,list(uploads))
 
     async def close(self):
         tasks=list(self.tasks)

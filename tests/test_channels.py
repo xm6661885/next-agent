@@ -3,9 +3,9 @@ from claude_agent_sdk import AssistantMessage, TextBlock
 from claude_agent_sdk.types import ToolPermissionContext, PermissionResultAllow
 from conftest import FakeClaudeSDKClient
 from test_runtime import until, result
-from server.channels import render
-from server.channels.base import ChannelKind, Incoming
-from server.channels.config import ChannelConfig, write
+from server.messaging import render
+from server.messaging.base import ChannelKind, Incoming
+from server.channels.config import ChannelConfig, migrate, write
 
 
 class FakeKind(ChannelKind):
@@ -18,7 +18,7 @@ class FakeKind(ChannelKind):
         self.sent, self.files, self.edits, self.toasts, self.n = [], [], [], [], 0
         self.status = 'running'
 
-    async def send_text(self, chat_id, html, plain, buttons=None, reply_to=None):
+    async def send_text(self, chat_id, html, plain, buttons=None, reply_to=None, live=False):
         self.n += 1
         self.sent.append(dict(chat=chat_id, html=html, plain=plain, buttons=buttons, id=str(self.n)))
         return str(self.n)
@@ -38,7 +38,7 @@ class FakeKind(ChannelKind):
 
 def setup(app, **values):
     service = app.state.core.modules['channels']
-    channel = ChannelConfig(id='bot', name='Bot', agent_id='claude', allow_from=['42'], settings={'token': 't'}, **values)
+    channel = ChannelConfig(id='bot', name='Bot', target_kind='agent', target_id='claude', allow_from=['42'], settings={'token': 't'}, **values)
     write(service.config, channels=[channel])
     kind = FakeKind(service.find('bot'), service)
     service.live['bot'] = (kind, asyncio.create_task(asyncio.sleep(3600)))
@@ -123,15 +123,56 @@ async def test_tool_send_and_reply_routes_to_origin_session(app, tmp_path):
 
 
 def test_channel_routes(logged):
-    created = logged.post('/api/channels', json={'name': 'My Bot', 'agent_id': 'claude', 'allow_from': [42],
+    created = logged.post('/api/channels', json={'name': 'My Bot', 'target_id': 'claude', 'allow_from': [42],
                                                  'settings': {'token': 'abc'}, 'enabled': False}).json()
     assert created['id'] == 'my-bot' and created['allow_from'] == ['42'] and created['settings']['token'] == 'abc'
-    assert logged.post('/api/channels', json={'agent_id': 'nobody'}).status_code == 422
+    assert created['target_kind'] == 'agent'
+    assert logged.post('/api/channels', json={'target_id': 'nobody'}).status_code == 422
+    assert logged.post('/api/channels', json={'target_kind': 'assistant', 'target_id': '_default'}).status_code == 422
+    listing = logged.get('/api/channels').json()
+    assert 'claude' in [t['id'] for t in listing['targets']['agents']] and {t['type'] for t in listing['types']} == {'telegram', 'feishu'}
     sid = logged.post('/api/agents/claude/sessions', json={}).json()['id']
     patched = logged.patch('/api/channels/my-bot', json={'session_id': sid, 'settings': {'proxy': 'http://p'}}).json()
     assert patched['session_id'] == sid and patched['settings'] == {'token': 'abc', 'proxy': 'http://p'}
-    assert logged.get('/api/channels/agent/claude').json()['channels'][0]['id'] == 'my-bot'
-    assert logged.put('/api/channels/agent/claude/prompt', json={'prompt': 'Custom'}).json() == {'prompt': 'Custom'}
+    assert logged.get('/api/channels/target/agent/claude').json()['channels'][0]['id'] == 'my-bot'
+    assert logged.put('/api/channels/target/agent/claude/prompt', json={'prompt': 'Custom'}).json() == {'prompt': 'Custom'}
+    assert logged.get('/api/channels/target/agent/claude').json()['prompt'] == 'Custom'
     assert len(logged.get('/api/agents/claude/sessions', params={'offset': 0, 'limit': 1}).json()) == 1
     assert logged.delete('/api/channels/my-bot').json() == {'ok': True}
     assert logged.get('/api/channels').json()['channels'] == []
+
+
+def test_old_config_is_migrated(tmp_path):
+    path = tmp_path / 'channels.toml'
+    path.write_text('# header\n[[channels]]\nid = "bot"\nagent_id = "claude"\n[channels.settings]\ntoken = "t"\n\n'
+                    '[prompts]\nclaude = "Hi"\n')
+    migrate(path)
+    text = path.read_text()
+    assert '# header' in text and 'agent_id' not in text and 'target_id = "claude"' in text and '"agent:claude" = "Hi"' in text
+
+
+async def test_assistant_target_queues_while_replying(app):
+    service, kind = setup(app)
+    chat = app.state.core.modules['chat']
+    chat.create_assistant({'name': 'Writer'})
+    service.update('bot', target_kind='assistant', target_id='writer')
+    await asyncio.sleep(0)
+    sent = []
+    async def fake_reply(self):
+        sent.append(self.items[-1]['text'])
+        self.add('text', text='ok')
+        self.add('result', duration_ms=0, usage={'input': 0, 'output': 0}, model='', stop_reason='end')
+        self.state = 'idle'
+    from server.chat import runtime as chat_runtime
+    original = chat_runtime.ChatRuntime.reply
+    chat_runtime.ChatRuntime.reply = fake_reply
+    try:
+        await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Hello'))
+        sid = service.find('bot').session_id
+        assert chat.view(sid)['origin'] == 'channel' and chat.view(sid)['assistant_id'] == 'writer'
+        await until(lambda: kind.sent and kind.sent[-1]['plain'] == 'ok')
+        assert sent == ['[via Telegram] Hello']
+        await service.on_command(kind, Incoming(chat_id='42', user_id='42'), 'compact', '')
+        assert kind.sent[-1]['plain'] == 'Not supported'
+    finally:
+        chat_runtime.ChatRuntime.reply = original

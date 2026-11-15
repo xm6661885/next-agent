@@ -1,5 +1,6 @@
 """Telegram Bot API over long polling (no public URL needed)."""
 import asyncio
+import hashlib
 import logging
 import mimetypes
 import tempfile
@@ -35,11 +36,14 @@ class Telegram(ChannelKind):
     max_text = 3800
     download_limit = 20 * 1024 * 1024
 
-    def __init__(self, config, service):
-        super().__init__(config, service)
+    def __init__(self, config, service, all_messages=False):
+        # Telegram itself decides what a bot sees in groups (privacy mode), so all_messages changes nothing here.
+        super().__init__(config, service, all_messages)
         self.client = httpx.AsyncClient(proxy=self.settings.proxy or None, timeout=httpx.Timeout(70, connect=15))
         self.base = f'https://api.telegram.org/bot{self.settings.token}'
         self.groups = {}   # media_group_id -> (Incoming, flush task)
+
+    def bot_key(self): return self.settings.token
 
     async def call(self, method, files=None, timeout=None, **params):
         for _ in range(3):
@@ -64,6 +68,7 @@ class Telegram(ChannelKind):
                 if not self.identity:
                     me = await self.call('getMe')
                     self.identity = '@' + me.get('username', '')
+                    self.mention_id = self.identity.lower()
                     await self.call('setMyCommands', commands=[{'command': c, 'description': d} for c, d in COMMANDS])
                 self.set_status('running')
                 params = {'timeout': 50, 'allowed_updates': ['message', 'callback_query']}
@@ -99,10 +104,12 @@ class Telegram(ChannelKind):
         message = update.get('message')
         if not message or 'from' not in message: return
         sender = message['from']
+        if sender.get('is_bot'): return   # other bots (e.g. the other members of a group chat) are never input
         incoming = Incoming(chat_id=str(message['chat']['id']), user_id=str(sender['id']),
                             user_name=sender.get('username') or sender.get('first_name', ''),
                             text=message.get('text') or message.get('caption') or '',
-                            reply_to=str(message['reply_to_message']['message_id']) if message.get('reply_to_message') else None)
+                            reply_to=str(message['reply_to_message']['message_id']) if message.get('reply_to_message') else None,
+                            message_id=self.dedupe_id(message), mentions=self.mentions(message))
         if not self.service.allowed(self, incoming.user_id):
             await self.service.on_message(self, incoming)   # the service replies with the "not allowed" notice
             return
@@ -126,6 +133,28 @@ class Telegram(ChannelKind):
             self.groups[group] = (incoming, asyncio.create_task(self.flush(group)))
             return
         await self.service.on_message(self, incoming)
+
+    @staticmethod
+    def dedupe_id(message):
+        """Same for every bot that receives this message. message_id is not: in basic groups each bot numbers
+        messages on its own (only supergroups share ids)."""
+        media = [message['photo'][-1]] if message.get('photo') else []
+        media += [message[k] for k in ('document', 'voice', 'audio', 'video') if k in message]
+        files = [m.get('file_unique_id', '') for m in media]
+        body = (message.get('text') or message.get('caption') or '') + '|'.join(files)
+        return f"{message['chat']['id']}:{message['from']['id']}:{message['date']}:{hashlib.sha1(body.encode()).hexdigest()[:12]}"
+
+    def mentions(self, message):
+        text = (message.get('text') or message.get('caption') or '').encode('utf-16-le')
+        found = []
+        for entity in message.get('entities') or message.get('caption_entities') or []:
+            if entity['type'] == 'mention':
+                found.append(text[entity['offset'] * 2:(entity['offset'] + entity['length']) * 2].decode('utf-16-le').lower())
+            elif entity['type'] == 'text_mention' and entity['user'].get('username'):
+                found.append('@' + entity['user']['username'].lower())
+        replied = (message.get('reply_to_message') or {}).get('from') or {}
+        if replied.get('username') and '@' + replied['username'].lower() == self.mention_id: found.append(self.mention_id)
+        return list(dict.fromkeys(found))
 
     async def flush(self, group):
         await asyncio.sleep(1.5)
@@ -162,7 +191,7 @@ class Telegram(ChannelKind):
         if not buttons: return None
         return {'inline_keyboard': [[{'text': label, 'callback_data': data} for label, data in row] for row in buttons]}
 
-    async def send_text(self, chat_id, html, plain, buttons=None, reply_to=None):
+    async def send_text(self, chat_id, html, plain, buttons=None, reply_to=None, live=False):
         params = {'chat_id': chat_id, 'link_preview_options': {'is_disabled': True}}
         if buttons: params['reply_markup'] = self.markup(buttons)
         if reply_to: params['reply_parameters'] = {'message_id': int(reply_to), 'allow_sending_without_reply': True}

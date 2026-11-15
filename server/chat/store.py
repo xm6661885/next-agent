@@ -29,9 +29,9 @@ class ChatStore:
     def save(self):
         atomic_write(self.path, json.dumps(self.sessions, ensure_ascii=False, indent=2))
 
-    def create(self, aid, title, mcp):
+    def create(self, aid, title, mcp, origin=''):
         sid = str(uuid4())
-        self.sessions[sid] = dict(id=sid, assistant_id=aid, title=title, preview='', created_at=now(), updated_at=now(),
+        self.sessions[sid] = dict(id=sid, assistant_id=aid, title=title, origin=origin, preview='', created_at=now(), updated_at=now(),
                                  overrides={'model': None, 'effort': None}, mcp=mcp, usage={'input': 0, 'output': 0}, unread=False)
         self.save()
         return self.sessions[sid]

@@ -12,7 +12,9 @@ is the core (auth, paths, TOML store helpers, global event feed) and a few narro
 | Built-in MCP | `server/builtin/` | settings pages + tool cards in the Claude chat | `data/config/agents.toml` (`builtin_mcp`) | none |
 | Chat | `server/chat/` | `web/src/modules/chat` | `data/config/chat.toml` | `data/chat/` (sessions/messages/uploads; `assistants/<aid>/files/`; `memory/<aid>.json`) |
 | Workflow | `server/workflow/` (core/extra/user cards, HTTP triggers) | `web/src/modules/workflow` | `data/config/workflow.toml` | `data/workflow/` (`app.db` incl. per-workflow trigger tokens, `plugins/`, `workspace/`) |
-| Channels | `server/channels/` (Telegram bots -> one Claude session each) | Settings > Channels, agent settings | `data/config/channels.toml` | `data/channels/` (`state.json`, `tmp/`) |
+| Channels | `server/channels/` (Telegram / Feishu bots -> one Claude agent or Chat assistant session each) | Settings > Channels, agent settings | `data/config/channels.toml` | `data/channels/` (`state.json`, `tmp/`) |
+| Messaging (shared) | `server/messaging/` (bot kinds `ChannelKind`/`Incoming`, Telegram, Feishu, `render.py`) used by Channels and GroupChat | | | |
+| GroupChat | `server/groupchat/` (config, store, `room.py` scheduler + IM bots, service, routes) | `web/src/modules/groupchat` (More tab) | `data/config/groupchat.toml` | `data/groupchat/<gid>/` (`messages.jsonl`, `state.json`, `uploads/`), `tmp/` |
 | Automations | `server/automations/` | `web/src/modules/automations` | `data/config/automations.toml` | `data/automations/` |
 | Speech to text | `server/asr/` | More tab | `data/config/asr.toml` | `data/asr/` |
 | Image generation | `server/imagegen/` | More tab | `data/config/imagegen.toml` | `data/imagegen/` |
@@ -29,6 +31,9 @@ with per-workflow tokens stored in `app.db`'s `triggers` table; their management
 ## Bridges (the only cross-module calls)
 - `server/bridge.py` `AgentBridge`: run a turn on a Claude session (temporary or a named agent) or a More Agents session and
   wait for the result. Used by Workflow cards, the built-in collaboration tools.
+- `core.prompts` (`server/core.py`): system prompt providers `fn(module, agent/assistant id, session) -> str`,
+  appended by `server/options.py` (Claude) and `ChatManager.resolve` (Chat). Channels and GroupChat register one each,
+  so neither Agents nor Chat imports them.
 - `core.emit` (`server/core.py`, served by `/ws/events` in `app.py`): the global feed. Every module emits `session_state` events tagged with `module`.
 - `GET /api/running`: combines the synchronous `running()` providers exposed by `core.modules`, including Claude Agents and More Agents, and sorts their session rows by `updated_at` descending. See `docs/protocol.md` for the row contract.
 
@@ -39,7 +44,7 @@ live in `web/src/components`.
 
 ## Contracts
 - `docs/protocol.md`: core + Agents (Claude) REST/WS, config layout and migration, settings API.
-- `docs/protocol-more-agents.md`, `docs/protocol-channels.md`, `docs/protocol-chat.md`, `docs/protocol-workflow.md`, `docs/protocol-automations.md`, `docs/protocol-apps.md`, `docs/builtin-mcp.md`.
+- `docs/protocol-more-agents.md`, `docs/protocol-channels.md`, `docs/protocol-groupchat.md`, `docs/protocol-chat.md`, `docs/protocol-workflow.md`, `docs/protocol-automations.md`, `docs/protocol-apps.md`, `docs/builtin-mcp.md`.
 
 ## AgentBridge (`server/bridge.py`, `core.bridge`)
 Runs work on Agents-module sessions for other modules. Claude sessions go through the normal `RuntimeManager`
@@ -61,9 +66,17 @@ async def send(module, session_id, prompt)      # module 'agents' | 'more_agents
 async def stop(module, session_id)              # interrupt
 def view(module, session_id) -> dict            # Session / More Agents session
 def items(module, session_id) -> list           # transcript items (Claude: history + live)
-# For message channels (Claude only): create_claude(agent_id, title, origin) -> sid; upload(sid, name, path) -> record;
+# For message channels (Claude): create_claude(agent_id, title, origin) -> sid; upload(sid, name, path) -> record;
 # deliver(sid, text, uploads, prefix) -> pending item id (steers a running turn); control(sid, set_model|set_effort|compact|interrupt, value);
 # permission_reply(sid, pid, decision, message, answers, mode); runtime(sid) for event subscription.
+# run_claude(..., uploads=[record]) sends the uploads with the prompt (images as image blocks).
+# Chat assistants (through the chat module's public ChatManager): create_chat(assistant_id, title, origin) -> sid;
+# chat_runtime(sid); upload_chat(sid, name, path); deliver_chat(sid, text, uploads, prefix) -> user item id (queued
+# and joined while a reply runs); await control_chat(sid, set_model|set_effort|interrupt, value); chat_options('model'|'effort');
+# await run_chat(assistant_id, prompt, session_id=, title=, origin=, uploads=) -> {session_id, text, is_error, error}.
+# GroupChat: create_more(agent_id, title, origin, cwd=None) -> sid; entities() -> {agent, more_agent, assistant: [{id, name,
+# description, avatar, avatar_url}]}; live(module, sid) -> runtime with `subscribers`; live_items(module, sid);
+# waiting(module, sid) -> bool (permission / question pending). send/stop/view/items also accept module 'chat'.
 ```
 More Agents kinds live under `server/more_agents/kinds/`; the shared runtime owns queues, result futures, prompts and persistence.
 ACP retains its TCP transport; Codex owns one supervised stdio process per agent and routes by threadId.

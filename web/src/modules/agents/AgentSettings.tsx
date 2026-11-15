@@ -8,8 +8,8 @@ import { Avatar, CRAB_COLORS, Crab } from '../../components/crab'
 import { BackButton, Segmented, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
 import { IconChevronDown, IconTrash } from '../../components/icons'
 import { FileOutputFields, GenUIFields, IdleFields, ModelFields, OverrideCard, PermissionFields, SystemPromptFields } from '../../components/SettingGroups'
-import { ChannelsBlock } from './ChannelsBlock'
-import { channelsApi } from './channelsApi'
+import { ChannelsBlock } from '../channels/ChannelsBlock'
+import { channelsApi } from '../channels/api'
 import type { Agent, ConfigForm, Effective, OverrideGroup } from '../../lib/types'
 
 const GROUP_FIELDS: Record<OverrideGroup, (keyof Effective)[]> = {
@@ -338,7 +338,7 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
             </div>
           </div>
 
-          {!isNew && !isTemp && <ChannelsBlock agentId={agentId!} pending={stamps} setPending={setStamps} />}
+          {!isNew && !isTemp && <ChannelsBlock kind="agent" targetId={agentId!} pending={stamps} setPending={setStamps} />}
 
           {globalMcp && <>
             <div class="group-title">Global MCP servers</div>

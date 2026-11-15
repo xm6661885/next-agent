@@ -30,7 +30,7 @@ from . import artifacts
 from . import btw
 from .core import Core
 from .bridge import AgentBridge
-from . import more_agents, chat, workflow, builtin, asr, imagegen, automations, channels
+from . import more_agents, chat, workflow, builtin, asr, imagegen, automations, channels, groupchat
 
 VERSION='0.2.0'
 
@@ -525,7 +525,7 @@ def create_app(data_dir=None):
         sessions=lambda:list(index.sessions.values()),search=agent_search,running=manager.running,
         models=lambda:list(dict.fromkeys(MODELS+config.config.defaults.custom_models)),efforts=EFFORTS,
         reconfigure=manager.reconfigure)
-    for module in (more_agents, builtin, channels, chat, workflow, automations, asr, imagegen): module.mount(app,core)
+    for module in (more_agents, builtin, channels, chat, groupchat, workflow, automations, asr, imagegen): module.mount(app,core)
     dist=Path(__file__).resolve().parents[1]/'web'/'dist'
     if dist.exists():
         assets=dist/'assets'

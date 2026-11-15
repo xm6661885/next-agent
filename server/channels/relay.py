@@ -4,7 +4,7 @@ import html
 import logging
 import time
 from pathlib import Path
-from . import render
+from ..messaging import render
 
 log = logging.getLogger(__name__)
 EDIT_INTERVAL = 1.5
@@ -15,10 +15,10 @@ class Relay:
     """Lives while a session has turns started from a channel. `track(iid)` adds a delivered user item;
     output after each result is sent, and the relay ends when no tracked item is waiting any more."""
 
-    def __init__(self, service, kind, chat_id, sid, thread=False):
-        self.service, self.kind, self.chat_id, self.sid = service, kind, chat_id, sid
+    def __init__(self, service, kind, chat_id, sid, module='agents', thread=False):
+        self.service, self.kind, self.chat_id, self.sid, self.module = service, kind, chat_id, sid, module
         self.thread = thread   # replies of a tool-started thread: map sent messages back to this session
-        self.runtime = service.bridge.runtime(sid)
+        self.runtime = service.bridge.runtime(sid) if module == 'agents' else service.bridge.chat_runtime(sid)
         self.queue = asyncio.Queue(maxsize=10000)
         self.runtime.subscribers.add(self.queue)
         self.waiting = set()      # our user item ids not yet answered by a result
@@ -37,7 +37,7 @@ class Relay:
     def done(self): return self.task.done()
 
     def pending_items(self):
-        items = list(self.runtime.items.items)
+        items = list(self.runtime.items.items if self.module == 'agents' else self.runtime.items)
         start = next((i for i, x in enumerate(items) if x['id'] == self.cursor), None)
         return [] if start is None else items[start:]
 
@@ -51,8 +51,9 @@ class Relay:
 
     async def run(self):
         try:
-            for request in [p.request for p in self.runtime.permissions.pending.values()]:
-                await self.permission(request)
+            if self.module == 'agents':
+                for request in [p.request for p in self.runtime.permissions.pending.values()]:
+                    await self.permission(request)
             last_edit = last_typing = 0.0
             dirty = False
             while True:
@@ -98,7 +99,7 @@ class Relay:
         markup = html.escape(text, quote=False) + '\n<i>...</i>'
         try:
             if self.live: await self.kind.edit_text(self.chat_id, self.live, markup, text)
-            else: self.live = await self.kind.send_text(self.chat_id, markup, text)
+            else: self.live = await self.kind.send_text(self.chat_id, markup, text, live=True)
         except Exception as exc:
             log.warning('Channel stream edit failed: %s', exc)
 

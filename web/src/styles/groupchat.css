@@ -1,0 +1,68 @@
+/* GroupChat: list, IM-style conversation, settings. Uses base.css variables; composer and chat shell come from chat.css. */
+
+/* ---------- List ---------- */
+.gc-stack { display: inline-flex; flex: none; align-items: center; }
+.gc-stack > .avatar, .gc-stack-more { box-shadow: 0 0 0 2px var(--surface); border-radius: 50%; }
+.gc-stack > * + * { margin-left: calc(var(--s) * -0.38); }
+.gc-stack-more { width: var(--s); height: var(--s); display: grid; place-items: center; font-size: 11px; font-weight: 600;
+  background: var(--bg-2); color: var(--text-2); }
+.gc-row { gap: 12px; }
+.gc-row.off { opacity: 0.6; }
+.gc-row .session-title { display: flex; align-items: center; gap: 4px; }
+.gc-preview { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 16px; text-align: center; color: var(--text-2); }
+.gc-empty p { margin: 0; }
+
+/* ---------- Conversation ---------- */
+.gc-page .chat-title .avatar { border-radius: 50%; }
+.gc-list { gap: 14px; }
+.gc-msg { display: flex; align-items: flex-start; gap: 10px; max-width: min(92%, 720px); animation: msg-in 0.35s var(--ease-spring) both; }
+.gc-msg.me { align-self: flex-end; }
+.gc-av { flex: none; padding: 0; border-radius: 50%; }
+.gc-av .avatar { border-radius: 50%; }
+.gc-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.gc-msg.me .gc-body { align-items: flex-end; }
+.gc-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); padding: 0 4px; }
+.gc-meta .n { font-weight: 600; color: var(--text-2); }
+.gc-src { font-size: 10.5px; font-weight: 600; padding: 0 5px; border-radius: 5px; background: var(--bg-2); color: var(--text-2); }
+.gc-open { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; color: var(--text-3); }
+.gc-open:hover { background: var(--line); color: var(--text-2); }
+.gc-bubble { background: var(--surface); border: 1px solid var(--line); padding: 9px 14px; border-radius: 6px 18px 18px 18px;
+  min-width: 0; max-width: 100%; box-shadow: var(--shadow-1); }
+.gc-bubble .md { font-size: 15.5px; }
+.gc-bubble.user { background: var(--pink); color: var(--on-pink); border-color: transparent; border-radius: 18px 6px 18px 18px;
+  white-space: pre-wrap; word-break: break-word; font-size: 15.5px; line-height: 1.45; }
+@media (prefers-color-scheme: dark) { .gc-bubble.user { background: color-mix(in srgb, var(--pink) 88%, #000); } }
+.gc-muted { color: var(--text-3); font-size: 14px; }
+.gc-activity { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12.5px; color: var(--text-3); }
+.gc-bubble .md:empty + .gc-activity, .gc-bubble > .gc-activity:first-child { margin-top: 0; }
+.gc-activity.waiting { color: var(--warn); text-decoration: underline; text-underline-offset: 2px; }
+.gc-activity.err { color: var(--danger); }
+.gc-system { align-self: center; display: flex; gap: 8px; align-items: baseline; max-width: 80%; text-align: center;
+  font-size: 12.5px; color: var(--text-3); padding: 3px 10px; border-radius: 10px; background: var(--line); }
+.gc-divider { align-self: stretch; display: flex; align-items: center; gap: 12px; margin: 14px 4px; font-size: 12px; color: var(--text-3); }
+.gc-divider::before, .gc-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.gc-system .t { font-size: 11px; opacity: 0.8; }
+.gc-images { display: flex; flex-wrap: wrap; gap: 6px; }
+.gc-images img { width: 120px; height: 120px; object-fit: cover; border-radius: 14px; cursor: zoom-in; display: block; }
+.gc-file { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; padding: 8px 12px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: 14px; }
+.gc-file span:not(.sz) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-file .sz { color: var(--text-3); font-size: 12px; flex: none; }
+
+/* Running / queued strip above the composer */
+.gc-status { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 8px; }
+.gc-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 8px; border-radius: 999px; font-size: 12.5px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--text-2); }
+.gc-chip.run { padding-left: 3px; }
+.gc-chip .avatar { border-radius: 50%; }
+.gc-chip-x { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--text-3); }
+.gc-chip-x:hover { background: var(--line); color: var(--danger); }
+.gc-mentions button { display: flex; align-items: center; gap: 8px; font-family: var(--font-sans, inherit); }
+.gc-mentions .avatar { border-radius: 50%; }
+
+/* ---------- Settings ---------- */
+.gc-member + .gc-member { border-top: 1px solid var(--line); }
+.gc-member .row { gap: 6px; }
+.gc-member .row .label { margin-left: 6px; }
+.gc-member-body { padding: 0 0 8px; background: var(--bg-2); }

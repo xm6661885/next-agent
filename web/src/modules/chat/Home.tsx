@@ -12,6 +12,7 @@ import { AssistantAvatar } from './chat/Chat'
 
 const painted = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))
 let cache: Assistant[] | null = null
+const ORIGIN: Record<string, string> = { channel: 'Channel', group: 'Group' }
 
 /** Live state of an assistant's chats from the global feed. */
 export function chatLive(assistantId: string) {
@@ -169,7 +170,7 @@ export function SessionRow({ s, onMore }: { s: ChatSession; onMore?: () => void 
       onTouchStart={startPress} onTouchEnd={cancelPress} onTouchMove={cancelPress} onTouchCancel={cancelPress}>
       <span class="session-state">{state === 'running' ? <Spark size={16} /> : <IconChat width={16} height={16} style={{ color: 'var(--text-3)' }} />}</span>
       <span class="label">
-        <span class={`session-title ${unread ? 'unread' : ''}`}>{l?.title || s.title || 'New conversation'}</span>
+        <span class={`session-title ${unread ? 'unread' : ''}`}>{s.origin && ORIGIN[s.origin] && <span class="origin-tag">{ORIGIN[s.origin]}</span>}{l?.title || s.title || 'New conversation'}</span>
         <span class="hint">{l?.preview || s.preview || 'Empty'}</span>
       </span>
       <span class="session-meta">{unread && <span class="unread-dot" aria-label="Unread" />}{relTime(l?.updated_at || s.updated_at)}</span>

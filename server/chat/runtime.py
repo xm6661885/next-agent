@@ -2,10 +2,13 @@
 import asyncio
 import copy
 import json
+import mimetypes
 import re
 import secrets
 import time
 from collections import deque
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 import tomlkit
 from fastapi import HTTPException
@@ -30,6 +33,7 @@ class ChatRuntime:
         self.viewers = 0
         self.task = self.active = self.title_task = None
         self.started = False
+        self.backlog = None   # messages delivered while replying: {id, texts, attachments}
 
     def emit(self, event):
         self.seq += 1
@@ -63,7 +67,7 @@ class ChatRuntime:
         del self.items[start:]
 
     def add(self, kind, *, broadcast=True, **fields):
-        item = dict(id=uuid4().hex, kind=kind, ts=now(), **fields)
+        item = dict(id=fields.pop('id', None) or uuid4().hex, kind=kind, ts=now(), **fields)
         if kind=='user':
             item['uuid'] = item['id']
             item.setdefault('group', item['id'])
@@ -101,7 +105,17 @@ class ChatRuntime:
     def idle(self):
         if self.state=='running': raise ValueError('Still replying')
 
-    def send(self, text, attachments=None, client_id=None, uuid=None):
+    def deliver(self, text, attachments=()):
+        """Send now, or queue behind the running reply (queued messages are joined and sent when it ends).
+        Returns the id the user item has or will have."""
+        if not text.strip() and not attachments: raise ValueError('Message is empty')
+        if self.state!='running': return self.send(text, list(attachments))['id']
+        if self.backlog is None: self.backlog = {'id': uuid4().hex, 'texts': [], 'attachments': []}
+        self.backlog['texts'].append(text)
+        self.backlog['attachments'] += attachments
+        return self.backlog['id']
+
+    def send(self, text, attachments=None, client_id=None, uuid=None, item_id=None):
         self.idle()
         attachments = attachments or []
         if not text.strip() and not attachments: raise ValueError('Message is empty')
@@ -111,8 +125,8 @@ class ChatRuntime:
             if at is None: raise ValueError('User message not found')
             group = self.items[at]['group']
             self.fork('u:'+group, at)
-        self.add('user', broadcast=uuid is None, text=text, attachments=attachments, client_id=client_id,
-                 pending=False, **({'group': group} if group else {}))
+        item = self.add('user', broadcast=uuid is None, id=item_id, text=text, attachments=attachments, client_id=client_id,
+                        pending=False, **({'group': group} if group else {}))
         if uuid is not None: self.emit({'type': 'items', **page(self.items)})
         if not self.session['title']:
             sentence = re.split(r'[。！？.!?\n]', text.strip(), maxsplit=1)[0]
@@ -123,6 +137,7 @@ class ChatRuntime:
                 self.title_task = asyncio.create_task(self.title(text, fallback))
         self.manager.update_session(self.sid, preview=text[:120])
         self.start()
+        return item
 
     def regenerate(self, uuid=None):
         self.idle()
@@ -189,6 +204,7 @@ class ChatRuntime:
             await asyncio.gather(task, return_exceptions=True)
 
     async def close(self):
+        self.backlog = None
         if self.title_task:
             self.title_task.cancel()
             await asyncio.gather(self.title_task, return_exceptions=True)
@@ -274,6 +290,9 @@ class ChatRuntime:
             preview = ''.join(i['text'] for i in self.items[begin:] if i['kind']=='text')[:120] or self.session['preview']
             self.manager.update_session(self.sid, usage=total, unread=self.viewers==0, preview=preview)
             self.emit({'type': 'state', 'state': 'idle'})
+            if self.backlog:
+                backlog, self.backlog = self.backlog, None
+                self.send('\n\n'.join(t for t in backlog['texts'] if t), backlog['attachments'], item_id=backlog['id'])
 
 
 class ChatManager:
@@ -299,7 +318,7 @@ class ChatManager:
 
     def view(self, sid):
         runtime = self.runtimes.get(sid)
-        return {**self.session(sid), 'state': runtime.state if runtime else 'idle'}
+        return {'origin': '', **self.session(sid), 'state': runtime.state if runtime else 'idle'}
 
     def items(self, sid):
         return self.runtime(sid).items
@@ -338,10 +357,10 @@ class ChatManager:
         self.session_state(sid)
         return self.view(sid)
 
-    def create_session(self, aid, title=''):
+    def create_session(self, aid, title='', origin=''):
         assistant = self.assistant(aid)
         mcp = list(dict.fromkeys(self.config.data.defaults.mcp+assistant.mcp))
-        session = self.store.create(aid, title, mcp)
+        session = self.store.create(aid, title, mcp, origin)
         self.session_state(session['id'])
         return self.view(session['id'])
 
@@ -382,8 +401,45 @@ class ChatManager:
             entries = '\n'.join(f"[{r['id']}] {r['text']}" for r in self.resources.memories(aid))
             parts.append('Memory\n'+entries+'\nSave durable facts about the user and preferences with memory_add, '
                          'memory_update and memory_delete. Do not save secrets.')
+        parts += [provider('chat', aid, session) for provider in self.core.prompts]
         values['system_prompt'] = '\n\n'.join(part for part in parts if part)
         return values
+
+    # Entry points for other modules (through core.bridge): channels and group chats.
+    def models(self):
+        return [p.id+'/'+m for p in self.config.data.providers for m in p.models]
+
+    efforts = ['off', 'low', 'medium', 'high', 'max']
+
+    def set_override(self, sid, field, value):
+        return self.update_session(sid, overrides={**self.session(sid)['overrides'], field: value or None})
+
+    async def upload_file(self, sid, name, path):
+        """A local file as a session upload (images, or UTF-8 text when files are enabled)."""
+        data = Path(path).read_bytes()
+        file = SimpleNamespace(filename=name, content_type=mimetypes.guess_type(name)[0] or 'application/octet-stream',
+                               read=lambda n: asyncio.sleep(0, data[:n]))
+        return await self.store.upload(sid, file, self.enabled(self.session(sid)['assistant_id'], 'files'))
+
+    async def interrupt(self, sid):
+        runtime = self.runtime(sid)
+        runtime.backlog = None
+        await runtime.stop()
+
+    async def run_turn(self, sid, text, attachments=()):
+        """Wait for any running reply, send `text`, wait for the reply. -> {session_id, text, is_error, error}"""
+        runtime = self.runtime(sid)
+        while runtime.state=='running': await asyncio.wait({runtime.task})
+        iid = runtime.deliver(text, list(attachments))
+        await asyncio.wait({runtime.task})
+        at = next(i for i, item in enumerate(runtime.items) if item['id']==iid)
+        turn = []
+        for item in runtime.items[at+1:]:
+            if item['kind']=='result': break
+            turn.append(item)
+        texts = [i['text'] for i in turn if i['kind']=='text' and i['text'].strip()]
+        errors = [i['text'] for i in turn if i['kind']=='notice' and i.get('level')=='error']
+        return {'session_id': sid, 'text': '\n\n'.join(texts), 'is_error': bool(errors), 'error': errors[-1] if errors else ''}
 
     def enabled(self, aid, feature):
         return getattr(self.config.data, feature).enabled and getattr(self.assistant(aid), feature)

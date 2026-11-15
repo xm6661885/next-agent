@@ -40,15 +40,20 @@ export function Crab({ color = '#d97757', class: cls = '' }: { color?: string; c
 }
 
 export function Avatar({ agent, size = 44, busy = false }: { agent: Pick<Agent, 'id' | 'avatar' | 'order'>; size?: number; busy?: boolean }) {
+  return <AvatarBy avatar={agent.avatar} url={agent.avatar === 'file' ? api.avatarUrl(agent as Agent) : ''} size={size} busy={busy} />
+}
+
+/** Avatar from a raw value: `crab:<color>`, or `file` with an image URL (any module's entity). */
+export function AvatarBy({ avatar, url, size = 44, busy = false }: { avatar?: string; url?: string; size?: number; busy?: boolean }) {
   const style = { width: `${size}px`, height: `${size}px` }
-  if (agent.avatar === 'file') {
+  if (url) {
     return (
       <span class={`avatar ${busy ? 'busy' : ''}`} style={style}>
-        <img src={api.avatarUrl(agent as Agent)} alt="" loading="lazy" decoding="async" />
+        <img src={url} alt="" loading="lazy" decoding="async" />
       </span>
     )
   }
-  const key = agent.avatar?.startsWith('crab:') ? agent.avatar.slice(5) : 'pink'
+  const key = avatar?.startsWith('crab:') ? avatar.slice(5) : 'pink'
   const c = CRAB_COLORS[key] || CRAB_COLORS.pink
   return (
     <span class={`avatar ${busy ? 'busy' : ''}`} style={{ ...style, background: c.bg }}>

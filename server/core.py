@@ -17,6 +17,8 @@ class Core:
     bridge: Any = None         # AgentBridge (server/bridge.py), set after the Agents module is up
     modules: dict = field(default_factory=dict)   # name -> object a module chooses to expose (e.g. 'more_agents': MoreAgentsManager)
     hello: list = field(default_factory=list)     # callables returning extra keys for the /ws/events hello message
+    prompts: list = field(default_factory=list)   # fn(module 'agents'|'chat', agent/assistant id, session dict) -> str
+                                                  # appended to Claude and Chat system prompts (channels, groupchat)
     _startup: list = field(default_factory=list)
     _shutdown: list = field(default_factory=list)
     _tasks: list = field(default_factory=list)

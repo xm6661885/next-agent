@@ -7,9 +7,10 @@ import { api } from '../../lib/api'
 import { meta } from '../../lib/store'
 import { Crab } from '../../components/crab'
 import { BackButton, TopBar, useScrolled } from '../../components/ui'
-import { IconChevron, IconSettings, IconBrain } from '../../components/icons'
+import { IconChevron, IconSettings, IconBrain, IconUsers } from '../../components/icons'
 import { AsrRoute } from '../asr/routes'
 import { ImagegenRoute } from '../imagegen/routes'
+import { GroupchatRoute } from '../groupchat/routes'
 import { IconMic } from '../../components/icons-apps'
 import { IconImage } from '../../components/icons'
 import { SettingsHome, SettingsModulePage, SettingsSection } from '../settings/Settings'
@@ -22,7 +23,7 @@ export function MoreRoute(r: Route) {
     case 'settings-module': return <SettingsModulePage module={r.module} />
     case 'settings-section': return <SettingsSection module={r.module} section={r.section} />
   }
-  return AsrRoute(r) || ImagegenRoute(r)
+  return AsrRoute(r) || ImagegenRoute(r) || GroupchatRoute(r)
 }
 
 function useVersion() {
@@ -44,6 +45,11 @@ function More() {
             <button class="more-card press rise" style={{ '--i': 1 }} onClick={() => navigate({ name: 'settings' })}>
               <span class="more-icon"><IconSettings /></span>
               <span class="more-text"><span class="n">Settings</span><span class="p">Chat, Agents, Workflow and server</span></span>
+              <IconChevron class="more-chev" />
+            </button>
+            <button class="more-card press rise" style={{ '--i': 1 }} onClick={() => navigate({ name: 'groupchats' })}>
+              <span class="more-icon"><IconUsers /></span>
+              <span class="more-text"><span class="n">Group chat</span><span class="p">Agents and assistants in one conversation</span></span>
               <IconChevron class="more-chev" />
             </button>
             <button class="more-card press rise" style={{ '--i': 2 }} onClick={() => navigate({ name: 'asr' })}>

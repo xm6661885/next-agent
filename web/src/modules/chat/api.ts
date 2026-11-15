@@ -29,7 +29,7 @@ export interface Memory { id: string; text: string; created_at: string; updated_
 export interface ChatSession {
   id: string; assistant_id: string; title: string; preview: string; created_at: string; updated_at: string
   overrides: { model: string | null; effort: Effort | null }; mcp: string[]; usage: { input: number; output: number }
-  unread: boolean; state: 'idle' | 'running'
+  unread: boolean; state: 'idle' | 'running'; origin?: '' | 'channel' | 'group'
 }
 
 const enc = encodeURIComponent

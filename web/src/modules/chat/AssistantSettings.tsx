@@ -7,6 +7,7 @@ import { back, navigate } from '../../lib/router'
 import { CRAB_COLORS, Crab } from '../../components/crab'
 import { BackButton, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
 import { IconTrash } from '../../components/icons'
+import { ChannelsBlock } from '../channels/ChannelsBlock'
 import { DEFAULT_ASSISTANT, EFFORTS, chatApi, modelLabel, type Assistant, type ChatConfig, type ChatMeta } from './api'
 import { AssistantAvatar } from './chat/Chat'
 
@@ -155,6 +156,8 @@ export function AssistantSettings({ assistantId }: { assistantId?: string }) {
             </div>
             <p class="fhint" style={{ padding: '8px 4px 0' }}>Each chat can still turn servers off from the composer.</p>
           </>}
+
+          {!isNew && !builtin && <ChannelsBlock kind="assistant" targetId={assistantId!} />}
 
           {!isNew && !builtin && <button class="btn danger block" style={{ marginTop: '28px' }} onClick={remove}><IconTrash width={18} height={18} /> Delete assistant</button>}
         </div>

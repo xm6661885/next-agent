@@ -71,6 +71,7 @@ same fields minus id/order/created_at. It is the "temporary" card on the Chat ta
 {"id": "uuid", "assistant_id": "_default", "title": "", "preview": "", "created_at": "...", "updated_at": "...",
  "overrides": {"model": null, "effort": null}, "mcp": ["fetch"] /* servers ON in this chat */,
  "usage": {"input": 0, "output": 0}, "unread": false,
+ "origin": "" /* "" (Chat UI) | "channel" (created by a message channel) | "group" (a GroupChat member); old sessions read "" */,
  "state": "idle" /* computed: idle | running */}
 ```
 `mcp` starts as `defaults.mcp + assistant.mcp` (deduplicated) when the session is created; the chat page toggles it.
@@ -182,7 +183,8 @@ The effective system prompt keeps the existing override → assistant → defaul
 a `Files` section (assistant filenames, byte sizes, line counts, and tool instructions) when effective files are
 on and assistant files exist, then a `Memory` section when effective memory is on. The latter lists every
 `[id] text` and instructs saving durable user facts/preferences with the tools, without saving secrets.
-Join nonempty parts with blank lines. Switches affect prompt sections and tool availability independently.
+Then the outputs of the `core.prompts` providers (the channel prompt of a session bound to a channel, the group
+prompt of a GroupChat member session). Join nonempty parts with blank lines. Switches affect prompt sections and tool availability independently.
 
 The provider tool list is local tools followed by MCP tools. Dispatch uses the plain local name or the MCP
 prefix; local calls render as ordinary `tool` items with the same `{content, is_error, images: []}` result envelope.

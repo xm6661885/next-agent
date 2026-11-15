@@ -3,7 +3,7 @@ import html
 import json
 import logging
 from dataclasses import dataclass, field
-from . import render
+from ..messaging import render
 
 log = logging.getLogger(__name__)
 OUTCOME = {'allow': 'Allowed', 'deny': 'Denied', 'cancelled': 'Cancelled'}

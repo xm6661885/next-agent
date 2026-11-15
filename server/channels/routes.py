@@ -1,10 +1,11 @@
 """REST API for channels. See docs/protocol-channels.md."""
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 from .config import DEFAULT_PROMPT, ChannelConfig, slug, write
-from .kinds import KINDS
+from ..messaging.kinds import KINDS
 
-EDITABLE = {'name', 'type', 'enabled', 'agent_id', 'session_id', 'allow_from', 'stream', 'show_thinking', 'show_tools', 'timestamp', 'settings'}
+EDITABLE = {'name', 'type', 'enabled', 'target_kind', 'target_id', 'session_id', 'allow_from', 'stream', 'show_thinking', 'show_tools', 'timestamp', 'settings'}
 
 
 def router(core, service):
@@ -12,11 +13,11 @@ def router(core, service):
 
     def check(channel):
         if channel.type not in KINDS: raise HTTPException(422, f'Unknown channel type {channel.type}')
-        if channel.agent_id and (channel.agent_id == '_temp' or channel.agent_id not in {a.id for a in service.agents.agents()}):
-            raise HTTPException(422, 'Unknown agent')
-        if channel.session_id:
-            session = service.session(channel.session_id)
-            if not session or session['agent_id'] != channel.agent_id: raise HTTPException(422, 'Session does not belong to the agent')
+        targets = service.targets()['agents' if channel.target_kind == 'agent' else 'assistants']
+        if channel.target_id and channel.target_id not in {t['id'] for t in targets}:
+            raise HTTPException(422, 'Unknown agent' if channel.target_kind == 'agent' else 'Unknown assistant')
+        if channel.session_id and not service.session(channel, channel.session_id):
+            raise HTTPException(422, 'Session does not belong to the target')
 
     async def save(channels):
         write(service.config, channels=channels)
@@ -37,7 +38,7 @@ def router(core, service):
     async def listing():
         return {'channels': [service.view(c) for c in service.channels()],
                 'types': [{'type': k.type, 'label': k.label, 'fields': k.fields} for k in KINDS.values()],
-                'default_prompt': DEFAULT_PROMPT}
+                'default_prompt': DEFAULT_PROMPT, 'targets': service.targets()}
 
     @api.post('')
     async def create(request: Request):
@@ -52,7 +53,8 @@ def router(core, service):
     async def patch(cid: str, request: Request):
         current = find(cid)
         data = await body(request)
-        if 'agent_id' in data and data['agent_id'] != current.agent_id and 'session_id' not in data: data['session_id'] = ''
+        retarget = any(k in data and data[k] != getattr(current, k) for k in ('target_kind', 'target_id'))
+        if retarget and 'session_id' not in data: data['session_id'] = ''
         if 'settings' in data:
             if not isinstance(data['settings'], dict): raise HTTPException(422, 'settings must be an object')
             data['settings'] = {**current.settings, **data['settings']}
@@ -69,19 +71,19 @@ def router(core, service):
         service.save_state()
         return {'ok': True}
 
-    @api.get('/agent/{aid}')
-    async def agent(aid: str):
-        return {'channels': [service.view(c) for c in service.channels() if c.agent_id == aid],
-                'prompt': service.prompt(aid), 'default_prompt': DEFAULT_PROMPT}
+    @api.get('/target/{kind}/{tid}')
+    async def target(kind: Literal['agent', 'assistant'], tid: str):
+        return {'channels': [service.view(c) for c in service.channels() if c.target_kind == kind and c.target_id == tid],
+                'prompt': service.prompt(kind, tid), 'default_prompt': DEFAULT_PROMPT}
 
-    @api.put('/agent/{aid}/prompt')
-    async def prompt(aid: str, request: Request):
+    @api.put('/target/{kind}/{tid}/prompt')
+    async def prompt(kind: Literal['agent', 'assistant'], tid: str, request: Request):
         data = await request.json()
         if not isinstance(data.get('prompt'), str): raise HTTPException(422, 'prompt must be a string')
-        prompts = {**service.config.data.prompts, aid: data['prompt'].strip()}
+        prompts = {**service.config.data.prompts, f'{kind}:{tid}': data['prompt'].strip()}
         write(service.config, prompts={k: v for k, v in prompts.items() if v})
         await service.config_changed()
-        return {'prompt': service.prompt(aid)}
+        return {'prompt': service.prompt(kind, tid)}
 
     def find(cid):
         try: return service.find(cid)

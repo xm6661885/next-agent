@@ -1,8 +1,9 @@
-"""data/config/channels.toml: message channels bound to Claude agents, plus per-agent channel prompts."""
+"""data/config/channels.toml: message channels bound to Claude agents or Chat assistants, plus per-target prompts."""
 import re
-from typing import Any
+from typing import Any, Literal
 import tomlkit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from ..paths import atomic_write
 from ..tomlstore import TomlFile
 
 DEFAULT_PROMPT = '''# Message channel
@@ -19,9 +20,10 @@ class ChannelConfig(BaseModel):
     name: str = ''
     type: str = 'telegram'
     enabled: bool = True
-    agent_id: str = ''
+    target_kind: Literal['agent', 'assistant'] = 'agent'
+    target_id: str = ''           # Claude agent id or Chat assistant id
     session_id: str = ''          # bound session; empty = created on the first message
-    allow_from: list[str] = Field(default_factory=list)   # sender ids; empty = nobody
+    allow_from: list[str] = Field(default_factory=list)   # sender ids; "*" = everyone; empty = nobody
     stream: bool = False
     show_thinking: bool = False
     show_tools: bool = False
@@ -37,7 +39,7 @@ class ChannelConfig(BaseModel):
 class ChannelsConfig(BaseModel):
     model_config = ConfigDict(extra='forbid')
     channels: list[ChannelConfig] = Field(default_factory=list)
-    prompts: dict[str, str] = Field(default_factory=dict)   # agent id -> channel prompt ('' = built-in)
+    prompts: dict[str, str] = Field(default_factory=dict)   # "<target_kind>:<target_id>" -> channel prompt
 
     @field_validator('channels')
     @classmethod
@@ -47,15 +49,31 @@ class ChannelsConfig(BaseModel):
         return value
 
 
-TEMPLATE = '''# Message channels (Telegram bots, ...) that talk to a Claude agent session.
-# [[channels]] id, name, type, enabled, agent_id, session_id, allow_from, stream, show_thinking, show_tools,
-# timestamp, and a [channels.settings] table for the type (telegram: token, proxy).
-# [prompts] maps agent ids to the prompt injected into bound sessions ("" = built-in).
+TEMPLATE = '''# Message channels (Telegram / Feishu bots) that talk to a Claude agent or Chat assistant session.
+# [[channels]] id, name, type, enabled, target_kind (agent | assistant), target_id, session_id, allow_from, stream,
+# show_thinking, show_tools, timestamp, and a [channels.settings] table for the type
+# (telegram: token, proxy; feishu: app_id, app_secret, domain).
+# [prompts] maps "<target_kind>:<target_id>" to the prompt injected into bound sessions ("" = built-in).
 '''
 
 
+def migrate(path):
+    """Old files bound channels with `agent_id` and keyed prompts by agent id: convert and rewrite."""
+    if not path.exists(): return
+    doc = tomlkit.parse(path.read_text())
+    raw = doc.unwrap()
+    if not any('agent_id' in c for c in raw.get('channels', [])) and all(':' in k for k in raw.get('prompts', {})): return
+    for channel in raw.get('channels', []):
+        if 'agent_id' in channel: channel.update(target_kind='agent', target_id=channel.pop('agent_id'))
+    fill(doc, [ChannelConfig.model_validate(c) for c in raw.get('channels', [])],
+         {k if ':' in k else 'agent:' + k: v for k, v in raw.get('prompts', {}).items()})
+    atomic_write(path, tomlkit.dumps(doc))
+
+
 def open_config(paths):
-    return TomlFile(paths.config_dir / 'channels.toml', ChannelsConfig, TEMPLATE)
+    path = paths.config_dir / 'channels.toml'
+    migrate(path)
+    return TomlFile(path, ChannelsConfig, TEMPLATE)
 
 
 def slug(name, taken):
@@ -69,7 +87,11 @@ def slug(name, taken):
 
 def write(config, channels=None, prompts=None):
     """Replace the channels array and/or prompts table, keeping the header comments."""
-    doc = config.doc
+    fill(config.doc, channels, prompts)
+    config.save()
+
+
+def fill(doc, channels=None, prompts=None):
     if channels is not None:
         array = tomlkit.aot()
         for channel in channels:
@@ -86,4 +108,3 @@ def write(config, channels=None, prompts=None):
         for key, value in prompts.items():
             if value: table[key] = tomlkit.string(value, multiline='\n' in value)
         doc['prompts'] = table
-    config.save()

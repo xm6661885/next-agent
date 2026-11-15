@@ -65,7 +65,7 @@ is the target session state. Tasks live in memory in the builtin module (the ses
 ### channels (message the user through the agent's channels)
 | Tool | Input | Result |
 |---|---|---|
-| `channels_list` | `{}` | `[{channel_id, name, type, default_chat, chats: [id]}]`: enabled channels bound to the caller's agent, except the one bound to the calling session |
+| `channels_list` | `{}` | `[{channel_id, name, type, default_chat, chats: [id]}]`: enabled channels whose target is the caller's agent (`target_kind = "agent"`), except the one bound to the calling session |
 | `channel_send` | `{channel_id, text?, files?: [abs path], chat_id?}` | `{channel_id, chat_id, messages}` |
 
 The message starts with `[<agent name> · <session title>]`. `chat_id` defaults to the chat that last wrote to the

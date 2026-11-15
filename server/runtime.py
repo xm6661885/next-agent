@@ -182,7 +182,7 @@ class SessionRuntime:
         return build_options(agent,self.session,self.manager.config.config.defaults,self.manager.config.config.server,
                              None,custom_md_path=self.manager.paths.agents/agent.id/'CLAUDE.md',
                              builtin=self.manager.core.modules.get('builtin') if self.manager.core else None,
-                             channels=self.manager.core.modules.get('channels') if self.manager.core else None)
+                             prompts=self.manager.core.prompts if self.manager.core else ())
 
     async def _connect(self):
         self.queue_position = self.manager.queue_position()
@@ -222,7 +222,7 @@ class SessionRuntime:
                                  stderr=self.stderr_tail.append,
                                  custom_md_path=self.manager.paths.agents/agent.id/'CLAUDE.md',
                                  builtin=self.manager.core.modules.get('builtin') if self.manager.core else None,
-                             channels=self.manager.core.modules.get('channels') if self.manager.core else None)
+                             prompts=self.manager.core.prompts if self.manager.core else ())
             self.options_key = options_key(opts)
             self.client = ClaudeSDKClient(opts)
             await self.client.connect()
@@ -633,17 +633,18 @@ class RuntimeManager:
         if sid not in self.index.sessions: return
         return await self.run_turn(sid,prompt)
 
-    def send(self,sid,prompt,req_id=None,events=None):
+    def send(self,sid,prompt,req_id=None,events=None,content=None,attachments=()):
+        """`content` (model content blocks) and `attachments` (pending item records) default to the plain prompt."""
         runtime=self.get_or_create(sid)
         if not runtime.session['title']:
             self.index.update(sid,title=prompt[:60])
             self.session_state(runtime)
-        pending=runtime.emit(runtime.items.pending_user(prompt,[],None,queued=runtime.state in ('running','interrupting')))
+        pending=runtime.emit(runtime.items.pending_user(prompt,list(attachments),None,queued=runtime.state in ('running','interrupting')))
         iid=pending['item']['id']
-        runtime.submit(('send',{'content':prompt,'item':iid},req_id,events))
+        runtime.submit(('send',{'content':content or prompt,'item':iid},req_id,events))
         return iid
 
-    async def run_turn(self,sid,prompt):
+    async def run_turn(self,sid,prompt,content=None,attachments=()):
         runtime=self.get_or_create(sid)
         async with runtime.turn_lock:
             events=asyncio.Queue(maxsize=10000)
@@ -657,7 +658,7 @@ class RuntimeManager:
                     while runtime.state not in ('idle','offline'): await self._next_state(runtime,events)
                 baseline=runtime.seq
                 req_id='turn-'+uuid4().hex
-                iid=self.send(sid,prompt,req_id,events)
+                iid=self.send(sid,prompt,req_id,events,content,attachments)
                 return await self._turn_result(runtime,events,iid=iid,req_id=req_id,baseline=baseline)
             finally: runtime.subscribers.discard(events)
 

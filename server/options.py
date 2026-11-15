@@ -9,7 +9,7 @@ log = logging.getLogger(__name__)
 
 def build_options(agent, session, defaults, server_cfg, can_use_tool, resume=None, fork=False,
                   resume_at=None, resume_session_at=None, new_session_id=None, stderr=None, custom_md_path=None,
-                  builtin=None, channels=None):
+                  builtin=None, prompts=()):
     overrides = session.get('overrides',{})
     extra = session.get('extra') or {}
     eff = effective(agent, defaults)
@@ -22,8 +22,7 @@ def build_options(agent, session, defaults, server_cfg, can_use_tool, resume=Non
             prompt = '\n\n'.join(filter(None,[prompt,'# Agent instructions (CLAUDE.md)\n'+path.read_text()]))
     if eff['file_output']: prompt = '\n\n'.join(filter(None,[prompt,eff['file_output_prompt']]))
     if eff['genui']: prompt = '\n\n'.join(filter(None,[prompt,genui_text(eff['genui_prompt'],eff['genui_widgets'])]))
-    channel_prompt = channels.prompt_for(agent, session) if channels else ''
-    if channel_prompt: prompt = '\n\n'.join(filter(None,[prompt,channel_prompt]))
+    for provider in prompts: prompt = '\n\n'.join(filter(None,[prompt,provider('agents',agent.id,session)]))
     if extra.get('append_system_prompt'): prompt = '\n\n'.join(filter(None,[prompt,extra['append_system_prompt']]))
     if eff['system_prompt_mode']=='custom':
         system_prompt = prompt

@@ -85,6 +85,7 @@ export const IconNewChat = (p: P) =>
 export const IconClock = (p: P) => I(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>, p)
 export const IconBolt = (p: P) => I(<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />, p)
 export const IconChannel = (p: P) => I(<><path d="M21 3 3 10.5l7 2.5 2.5 7z" /><path d="m10 13 11-10" /></>, p)
+export const IconUsers = (p: P) => I(<><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8" /><path d="M18.5 14.8c1.6.8 2.7 2.6 3 5.2" /></>, p)
 export const IconCode = (p: P) => I(<><path d="m16 18 6-6-6-6" /><path d="m8 6-6 6 6 6" /></>, p)
 export const IconLayers = (p: P) => I(<><path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 13 9 5 9-5" /></>, p)
 export const IconLock = (p: P) =>

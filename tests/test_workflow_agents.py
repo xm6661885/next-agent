@@ -165,7 +165,7 @@ def test_limit_raw_resize_console_and_shutdown(logged, app, bridge, monkeypatch)
 async def test_bridge_callbacks_precede_turn(app, monkeypatch):
     bridge, acp = app.state.core.bridge, app.state.core.modules['more_agents']
     seen = []
-    async def run_turn(sid, prompt):
+    async def run_turn(sid, prompt, *_):
         assert seen==[sid]
         return {'session_id': sid}
     monkeypatch.setattr(app.state.manager, 'run_turn', run_turn)
