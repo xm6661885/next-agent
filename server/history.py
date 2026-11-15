@@ -23,11 +23,17 @@ def agent_id(result_text):
     match = AGENT_ID.search(result_text or '')
     return match.group(1) if match else None
 
+def _stamp(items, start, message):
+    """Items built from one transcript line take that line's time, not the load time."""
+    if message.timestamp:
+        for value in items[start:]: value['ts'] = message.timestamp
+
 def convert(messages, uploads=None):
     """Transcript messages to items (used for subagent transcripts)."""
     out = []
     tools = {}
     for message in messages:
+        start = len(out)
         raw = message.message if isinstance(message.message,dict) else {}
         content = raw.get('content','')
         if message.type=='user':
@@ -51,6 +57,7 @@ def convert(messages, uploads=None):
                     value['id']=block.get('id')
                     out.append(value)
                     tools[value['id']]=value
+        _stamp(out,start,message)
     return out
 
 def subagent_items(sdk_id, cwd, aid, uploads=None):
@@ -64,8 +71,10 @@ def load_items(session, agent, uploads=None):
     tools = {}
     agents = set()
     for message in session_messages(sdk_id,agent.cwd):
+        start = len(converted)
         if message.compact_summary:
             converted.append(item('notice',level='info',text='Context compacted'))
+            _stamp(converted,start,message)
             continue
         raw = message.message if isinstance(message.message,dict) else {}
         content = raw.get('content','')
@@ -99,6 +108,7 @@ def load_items(session, agent, uploads=None):
                     value['id']=iid
                     converted.append(value)
                     tools[iid]=value
+        _stamp(converted,start,message)
     # History is only read when no CLI is mid-turn on it, so a tool without a result was cut off (interrupt, crash, restart).
     for value in tools.values():
         if value['result'] is None: value['result']={'content':'Interrupted','is_error':True,'images':[]}

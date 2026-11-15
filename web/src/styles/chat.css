@@ -1219,3 +1219,10 @@
 .mem-note svg { flex: none; color: var(--text-3); }
 .mem-note-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mem-note-link { flex: none; font-size: 13px; color: var(--pink-ink); background: none; padding: 2px 4px; }
+
+.msg-time {
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.turn-end .msg-time { margin-left: auto; }

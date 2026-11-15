@@ -1,12 +1,14 @@
 """The session bridge used by Workflow and collaboration tools."""
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from .config import TEMP_AGENT
 
 class AgentBridge:
     def __init__(self, core, manager):
         self.core, self.manager = core, manager
         self.tasks = set()
+        self.uploads = None  # UploadService, set by the app
         core.on_shutdown(self.close)
 
     def _session(self, agent_id, session_id, title, origin, parent, cwd, overrides, extra):
@@ -89,6 +91,48 @@ class AgentBridge:
         if module!='agents': raise ValueError('Unknown module')
         runtime=self.manager.get_or_create(session_id)
         return runtime.history_items()+list(runtime.items.items)
+
+    # Live Claude session access for message channels (server/channels). Same paths as the chat WebSocket.
+    def create_claude(self, agent_id, title='', origin='channel'):
+        """Create an idle session on a named agent; returns its id."""
+        return self._session(agent_id,None,title,origin,None,None,None,None)
+
+    def runtime(self, session_id):
+        return self.manager.get_or_create(session_id)
+
+    async def upload(self, session_id, name, path):
+        """Move a local file into the session's uploads; returns the upload record."""
+        with open(path,'rb') as source:
+            return await self.uploads.save(session_id,SimpleNamespace(filename=name,file=source))
+
+    def deliver(self, session_id, text, uploads=(), prefix=''):
+        """Like typing in the chat: a running turn gets it as steering, otherwise it starts a turn.
+        `prefix` is prepended to what the model sees only. Returns the pending user item id."""
+        runtime=self.manager.get_or_create(session_id)
+        content=self.uploads.build_content(prefix+text if text else prefix.strip(),list(uploads))
+        if not runtime.session['title']:
+            self.manager.index.update(session_id,title=(text or (uploads[0]['name'] if uploads else ''))[:60])
+            self.manager.session_state(runtime)
+        keys=('id','name','mime','size','path','url','is_image')
+        pending=runtime.emit(runtime.items.pending_user(text,[{k:a[k] for k in keys} for a in uploads],None,
+                                                        queued=runtime.state in ('running','interrupting')))
+        iid=pending['item']['id']
+        runtime.submit(('send',{'content':content,'item':iid},None,None))
+        return iid
+
+    def control(self, session_id, command, value=None):
+        """command: set_model | set_effort | compact | interrupt."""
+        runtime=self.manager.get_or_create(session_id)
+        if command=='compact':
+            if not runtime.session.get('sdk_session_id'): raise ValueError('Nothing to compact yet')
+            runtime.submit(('send',{'content':'/compact','compact':True},None,None))
+        elif command=='interrupt':
+            if runtime.state in ('running','interrupting'): runtime.submit(('interrupt',None,None,None))
+        elif command in ('set_model','set_effort'): runtime.submit((command,value,None,None))
+        else: raise ValueError('Unknown command')
+
+    def permission_reply(self, session_id, pid, decision, message='', answers=None, mode=None):
+        return self.manager.get_or_create(session_id).permissions.reply(pid,decision,message,answers,mode)
 
     async def close(self):
         tasks=list(self.tasks)

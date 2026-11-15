@@ -51,22 +51,27 @@ class Builtin:
     def categories_for(self, agent, session):
         switches = {**self.agents.settings(), **agent.builtin_mcp}
         if not switches.get('enabled', False): return ()
-        return tuple(name for name in ('history', 'collab') if switches.get(name, True)
-                     and (name!='collab' or session.get('origin')!='subagent'))
+        channels = self.core.modules.get('channels')
+        return tuple(name for name in ('history', 'collab', 'channels') if switches.get(name, True)
+                     and (name!='collab' or session.get('origin')!='subagent')
+                     and (name!='channels' or channels is not None and bool(channels.tool_channels(agent.id, session['id']))))
 
     @staticmethod
     def allowed_tools(categories):
         names = {'history': ('history_list', 'history_search', 'history_read'),
-                 'collab': ('agents_list', 'task_create', 'task_status', 'task_send', 'task_stop', 'task_list')}
+                 'collab': ('agents_list', 'task_create', 'task_status', 'task_send', 'task_stop', 'task_list'),
+                 'channels': ('channels_list', 'channel_send')}
         return ['mcp__next__'+name for category in categories for name in names[category]]
 
     def servers_for(self, agent, session):
         from .history_tools import history_tools
+        from .channel_tools import channel_tools
         categories = self.categories_for(agent, session)
         if not categories: return {}
         caller = dict(module='agents', agent_id=agent.id, session_id=session['id'])
         factories = {'history': lambda c: history_tools(self, c),
-                     'collab': self.collab.tools}
+                     'collab': self.collab.tools,
+                     'channels': lambda c: channel_tools(self, c)}
         tools = [tool for category in categories for tool in factories[category](caller)]
         return {'next': create_sdk_mcp_server('next', tools=tools)}
 

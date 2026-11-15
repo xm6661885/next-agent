@@ -105,7 +105,7 @@ export interface Session {
   pending: number
   /** A turn finished while no client had the chat open. */
   unread?: boolean
-  origin?: 'ui' | 'workflow' | 'schedule' | 'subagent' | 'external'
+  origin?: 'ui' | 'workflow' | 'schedule' | 'subagent' | 'external' | 'channel'
   parent?: Record<string, string> | null
 }
 
@@ -351,4 +351,4 @@ export interface MemoryListing {
   projects: { id: string; cwd: string | null; mtime: number; files: MemoryFile[] }[]
 }
 
-export interface BuiltinSwitches { enabled: boolean; history: boolean; collab: boolean }
+export interface BuiltinSwitches { enabled: boolean; history: boolean; collab: boolean; channels: boolean }

@@ -26,7 +26,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
 import { ModelPicker } from '../../../components/ModelPicker'
 import { EffortSlider } from '../../../components/EffortSlider'
 import { openViewer } from '../../../components/ImageViewer'
-import { MODE_LABELS, copyText, fmtBytes, fmtCost, fmtDuration, fmtTokens, haptic, uid } from '../../../lib/util'
+import { MODE_LABELS, copyText, fmtBytes, fmtCost, fmtDuration, fmtTokens, haptic, msgTime, uid } from '../../../lib/util'
 import type { Activity, Agent, Attachment, Item, TextItem, ThinkingItem, ToolItem, UserItem } from '../../../lib/types'
 
 // Claude Code's completion verbs ("Cooked for 1m 3s"), picked stably per fold.
@@ -83,18 +83,20 @@ export function Chat({ agentId, sessionId }: { agentId: string; sessionId: strin
 
   useEffect(() => {
     conn.onError = (m) => toast(m, 'error', 4000)
-    return () => {
-      // A new chat that was left without sending anything is discarded.
-      const s = conn.session.value
-      const empty = s && !s.sdk_session_id && !s.imported && !s.fork_of && s.turns === 0 && conn.items.value.length === 0
-      conn.dispose()
-      if (empty) api.deleteSession(s.id).catch(() => {})
-    }
+    return () => conn.dispose()
   }, [conn])
   useEffect(() => {
     api.agent(agentId).then(setAgent).catch(() => {})
     if (!meta.value) api.meta().then((m) => { meta.value = m }).catch(() => {})
   }, [agentId])
+
+  // Tapping Back on a new chat that was never used discards it. Screen lock or tab switches must not.
+  const goBack = () => {
+    const s = conn.session.value
+    const empty = s && !s.sdk_session_id && !s.imported && !s.fork_of && s.turns === 0 && conn.items.value.length === 0
+    if (empty) api.deleteSession(s.id).catch(() => {})
+    back(parentOf(route.value))
+  }
 
   const applyEffort = async (e: string) => {
     const err = await conn.send({ type: 'set_effort', effort: e })
@@ -385,7 +387,7 @@ export function Chat({ agentId, sessionId }: { agentId: string; sessionId: strin
   return (
     <div class="page chat-page">
       <TopBar
-        left={<BackButton label="" onClick={() => back(parentOf(route.value))} />}
+        left={<BackButton label="" onClick={goBack} />}
         right={<div class="topbar-actions">
           <button class="icon-btn" aria-label="Artifacts and chat map" onClick={() => setArtifacts(true)}>{artifactsOn ? <IconLayers /> : <IconMap />}</button>
           <button class="icon-btn" aria-label="New conversation" disabled={creating} onClick={newChat}><IconNewChat /></button>
@@ -617,7 +619,7 @@ const ItemView = memo(function ItemView({ it, sid, children, reply, onUserMenu, 
     case 'text': return reply ? (
       <>
         <AssistantText it={it} sid={sid} onImage={onImage} />
-        <div class="turn-end bare"><CopyReply text={reply} /></div>
+        <div class="turn-end bare"><CopyReply text={reply} /><MsgTime ts={it.ts} /></div>
       </>
     ) : <AssistantText it={it} sid={sid} onImage={onImage} />
     case 'thinking': return <Thinking it={it} />
@@ -629,11 +631,17 @@ const ItemView = memo(function ItemView({ it, sid, children, reply, onUserMenu, 
         {it.duration_ms ? ` in ${fmtDuration(it.duration_ms)}` : ''}
         {fmtUsage(it.usage)}
         {reply && <CopyReply text={reply} />}
+        <MsgTime ts={it.ts} />
       </div>
     )
   }
   return null
 })
+
+function MsgTime({ ts }: { ts?: string }) {
+  const s = msgTime(ts)
+  return s ? <time class="msg-time" dateTime={ts} title={new Date(ts!).toLocaleString()}>{s}</time> : null
+}
 
 function CopyReply({ text }: { text: string }) {
   const [done, setDone] = useState(false)
@@ -689,6 +697,7 @@ function UserBubble({ it, onMenu, steering }: { it: UserItem; onMenu: (u: UserIt
       {it.text && <div class="bubble" onContextMenu={(e) => { e.preventDefault(); onMenu(it) }}
         onTouchStart={startPress} onTouchMove={movePress} onTouchEnd={endPress} onTouchCancel={endPress}>{it.text}</div>}
       {!it.text && <button type="button" class="msg-actions-btn" onClick={() => onMenu(it)} aria-label="Message actions"><IconMore width={18} height={18} /></button>}
+      {!it.pending && <MsgTime ts={it.ts} />}
       {it.pending && steering && <div class="pending-tag">Queued, Claude reads it at the next step</div>}
     </div>
   )

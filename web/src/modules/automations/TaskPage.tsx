@@ -103,7 +103,7 @@ export function TaskPage({ id }: { id: string }) {
                 <div class="row"><span class="label">Arguments<span class="hint auto-chips">{t.args_list.map((a, i) => <span key={i} class="chip">{a}</span>)}</span></span></div>
               )}
               <div class="row"><span class="label">Schedule<span class="hint">{describeSchedule(t)}{t.schedule_type === 'cron' && t.schedule_value ? ` (${t.schedule_value})` : ''}</span></span></div>
-              {!oneOff && t.enabled && t.next_run_at && <div class="row"><span class="label">Next run<span class="hint">{fmtDateTime(t.next_run_at)} · {relWhen(t.next_run_at)}</span></span></div>}
+              {!oneOff && !!t.enabled && t.next_run_at && <div class="row"><span class="label">Next run<span class="hint">{fmtDateTime(t.next_run_at)} · {relWhen(t.next_run_at)}</span></span></div>}
               {oneOff && t.one_off_state && <div class="row"><span class="label">State<span class="hint">{t.one_off_state}</span></span></div>}
               {t.description && <div class="row"><span class="label">Description<span class="hint">{t.description}</span></span></div>}
             </div>

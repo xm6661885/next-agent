@@ -21,6 +21,7 @@ class Message:
     message: dict | None
     parent_tool_use_id: str | None = None
     compact_summary: bool = False
+    timestamp: str | None = None
 
 def projects_dir():
     base = os.environ.get('CLAUDE_CONFIG_DIR') or str(Path.home()/'.claude')
@@ -101,7 +102,7 @@ def _visible(entry):
     return entry.get('type') in ('user','assistant') and not (entry.get('isMeta') or entry.get('isSidechain') or entry.get('teamName'))
 
 def _message(entry, parent=None):
-    return Message(entry['type'],entry['uuid'],entry.get('message'),parent,bool(entry.get('isCompactSummary')))
+    return Message(entry['type'],entry['uuid'],entry.get('message'),parent,bool(entry.get('isCompactSummary')),entry.get('timestamp'))
 
 def session_messages(sdk_id, cwd):
     path = transcript_path(sdk_id,cwd)
@@ -131,5 +132,5 @@ def subagent_messages(sdk_id, cwd, aid):
         if e.get('type') in ('user','assistant'): out.append(_message(e,parent))
         elif (e.get('attachment') or {}).get('type')=='queued_command' and isinstance(e['attachment'].get('prompt'),str):
             # SendMessage from the main agent arrives as a queued command at the subagent's next tool round.
-            out.append(Message('user',e['uuid'],{'role':'user','content':e['attachment']['prompt']},parent))
+            out.append(Message('user',e['uuid'],{'role':'user','content':e['attachment']['prompt']},parent,timestamp=e.get('timestamp')))
     return out

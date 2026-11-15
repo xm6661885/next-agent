@@ -84,3 +84,14 @@ export const MODE_SHORT: Record<string, string> = {
 }
 
 export const MODE_CYCLE = ['default', 'acceptEdits', 'plan', 'bypassPermissions']
+
+/** Message time: HH:mm today, M-D HH:mm this year, else YYYY-M-D HH:mm. */
+export function msgTime(ts: string | null | undefined): string {
+  const t = ts ? new Date(ts) : null
+  if (!t || Number.isNaN(t.getTime())) return ''
+  const now = new Date(), p = (n: number) => String(n).padStart(2, '0')
+  const hm = `${p(t.getHours())}:${p(t.getMinutes())}`
+  if (t.toDateString() === now.toDateString()) return hm
+  const md = `${t.getMonth() + 1}-${t.getDate()} ${hm}`
+  return t.getFullYear() === now.getFullYear() ? md : `${t.getFullYear()}-${md}`
+}

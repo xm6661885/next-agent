@@ -24,8 +24,8 @@ class SessionIndex:
     def save(self):
         atomic_write(self.paths.sessions, json.dumps(self.data, indent=2))
 
-    def create(self, agent_id, title='', *, origin='ui', parent=None, extra=None, **extras):
-        sid = str(uuid4())
+    def create(self, agent_id, title='', *, origin='ui', parent=None, extra=None, sid=None, **extras):
+        sid = sid or str(uuid4())
         session = dict(id=sid, agent_id=agent_id, sdk_session_id=None, title=title, preview='',
                        created_at=now(), updated_at=now(), total_cost_usd=0.0, turns=0,
                        fork_of=None, imported=False, origin=origin, parent=parent, extra=extra,

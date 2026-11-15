@@ -16,7 +16,7 @@ export const sessionCache = new Map<string, Session[]>()
 
 const PAGE = 5, MORE = 20
 /** Short tag for sessions started by something other than the user. */
-export const ORIGIN: Record<string, string> = { workflow: 'Workflow', schedule: 'Scheduled', subagent: 'Subagent', external: 'API' }
+export const ORIGIN: Record<string, string> = { workflow: 'Workflow', schedule: 'Scheduled', subagent: 'Subagent', external: 'API', channel: 'Channel' }
 /** How many rows each history entry had revealed, so Back keeps the list as long as it was. */
 const shownMemory = new Map<string, number>()
 

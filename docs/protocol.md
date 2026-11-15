@@ -206,7 +206,7 @@ Requests never time out. They stay open until a device answers, the user interru
 | PUT | `/api/memory/file` | `{path, content, create?}` | MemoryFile + `content`. `create` returns 409 if it exists; 404 if the project folder is missing |
 | DELETE | `/api/memory/file?path=` | | `{ok}` |
 | GET | `/api/sessions/{sid}/items` | `?before=<item_id>&limit=200` | `{items, has_more}` (older history pages) |
-| POST | `/api/sessions/{sid}/uploads` | multipart `files` (each at most 50 MB) | `[Attachment]` |
+| POST | `/api/sessions/{sid}/uploads` | multipart `files` (no size limit besides the proxy) | `[Attachment]` |
 | GET | `/api/uploads/{sid}/{file_id}` | | file bytes (`Content-Disposition: inline`) |
 | GET | `/api/status` | | `{live: n, max_concurrent, queued: n, sessions: [{id, agent_id, state, pending}], memory_mb}` |
 | GET | `/api/running` | | `[RunningSession]` across module providers, newest `updated_at` first (see "Running sessions") |
@@ -219,7 +219,7 @@ Requests never time out. They stay open until a device answers, the user interru
 | GET/PUT | `/api/config/raw` | `?file=core\|agents\|more_agents\|chat\|workflow\|automations\|asr\|imagegen` (default `agents`); PUT `{content}` | `{content, file, path}`. Raw text of `data/config/<file>.toml`. In `core`, `password_hash` is masked as `"***"`; PUT keeps the existing hash when it sees `"***"`. PUT validates that file's schema and returns `400 {detail}` on invalid TOML or schema; the owning module reloads at once. Unknown `file`: `400`. |
 | GET | `/api/settings/overview` | | `{version, files: [{file, path, mtime}], modules: {agents: {agents, more_agents_agents, sessions}, chat: {assistants, providers, sessions}, workflow: {workflows, runs}}}` counts for the settings home page |
 
-| GET/POST | `/api/external/send` | `prompt`, `agent_id`, `key` (query, form or JSON; key may also be `X-API-Key`), optional `session_id` | No cookie. Plain text `Message Sent` immediately, header `X-Session-Id`. Creates a session unless `session_id` is given. `403` when `server.api_key` is empty, `401` bad key, `404` unknown agent/session. Per agent, external messages run strictly in order: each waits until the previous turn finishes (and until the target session is idle). |
+| GET/POST | `/api/external/send` | `prompt`, `agent_id`, `key` (query, form or JSON; key may also be `X-API-Key`), optional `session_id` | No cookie. Plain text `Message Sent` immediately, header `X-Session-Id`. Without `session_id` a new session is created. With `session_id` (1-128 chars of `A-Za-z0-9_.@-`), an existing session of that agent is reused; an unknown id creates a new session with exactly that id. `400` bad `session_id`. `403` when `server.api_key` is empty, `401` bad key, `404` unknown agent or session owned by another agent. Per agent, external messages run strictly in order: each waits until the previous turn finishes (and until the target session is idle). |
 
 Errors use the FastAPI `{detail}` format.
 

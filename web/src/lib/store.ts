@@ -30,6 +30,7 @@ export const workflowVersion = signal(0)
 export const automationsVersion = signal(0)
 export const asrVersion = signal(0)
 export const imagegenVersion = signal(0)
+export const channelsVersion = signal(0)
 /** Id from the latest asr_changed event (empty when unknown); the detail page ignores events for other recordings. */
 export const lastAsrId = signal('')
 /** Bumped on every session state change in any module (and agents_changed); the Running view refetches on it. */
@@ -103,7 +104,7 @@ export function connectEvents() {
       for (const s of msg.more_agents_sessions || []) mods[s.id] = { ...s, module: 'more_agents' }
       for (const s of msg.chat_sessions || []) mods[s.id] = { ...s, module: 'chat' }
       moduleSessions.value = mods
-      moreAgentsVersion.value++; chatVersion.value++; workflowVersion.value++; automationsVersion.value++; asrVersion.value++; imagegenVersion.value++
+      moreAgentsVersion.value++; chatVersion.value++; workflowVersion.value++; automationsVersion.value++; asrVersion.value++; imagegenVersion.value++; channelsVersion.value++
       agentsVersion.value++
       sessionsVersion.value++
       runningVersion.value++
@@ -115,6 +116,7 @@ export function connectEvents() {
     } else if (msg.type === 'chat_changed') { chatVersion.value++
     } else if (msg.type === 'asr_changed') { asrVersion.value++; lastAsrId.value = msg.id || ''
     } else if (msg.type === 'imagegen_changed') { imagegenVersion.value++
+    } else if (msg.type === 'channels_changed') { channelsVersion.value++
     } else if (msg.type === 'workflow_changed' || msg.type === 'run_state') { workflowVersion.value++
     } else if (msg.type === 'session_state') {
       // Claude sessions (module: 'agents')

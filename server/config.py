@@ -107,7 +107,7 @@ def claude_code_defaults():
 
 EFFORT_VALUES = ('low', 'medium', 'high', 'xhigh', 'max')
 THINKING_VALUES = ('adaptive', 'enabled', 'disabled')
-BUILTIN_DEFAULTS = dict(enabled=False, history=True, collab=True)
+BUILTIN_DEFAULTS = dict(enabled=False, history=True, collab=True, channels=True)
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -218,7 +218,7 @@ class AgentSettings(BaseModel):
     max_budget_usd: float = Field(default=0, ge=0)
     env: dict[str, str] = Field(default_factory=dict)
     mcp_servers: dict[str, Any] = Field(default_factory=dict)
-    builtin_mcp: dict[Literal['enabled','history','collab'], StrictBool] = Field(default_factory=dict)
+    builtin_mcp: dict[Literal['enabled','history','collab','channels'], StrictBool] = Field(default_factory=dict)
     as_subagent: StrictBool = False
     agents: dict[str, dict[str, Any]] = Field(default_factory=dict)
     enable_file_checkpointing: bool = True
@@ -389,6 +389,7 @@ artifacts = true            # show conversation artifacts in the client
 # enabled = false
 # history = true
 # collab = true
+# channels = true
 
 [[agents]]
 id = "claude"

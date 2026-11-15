@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 import hmac
+import re
 import tomlkit
 from datetime import datetime, timezone
 from fastapi import FastAPI, Request, HTTPException, Depends, UploadFile, File, WebSocket
@@ -29,7 +30,7 @@ from . import artifacts
 from . import btw
 from .core import Core
 from .bridge import AgentBridge
-from . import more_agents, chat, workflow, builtin, asr, imagegen, automations
+from . import more_agents, chat, workflow, builtin, asr, imagegen, automations, channels
 
 VERSION='0.2.0'
 
@@ -64,6 +65,7 @@ def create_app(data_dir=None):
     raw_configs={name:RawConfig(config,name,config_changed) for name in ('core','agents')}
     core.modules['raw_configs']=raw_configs
     core.bridge=AgentBridge(core,manager)
+    core.bridge.uploads=uploads
     manager.core=core
     @asynccontextmanager
     async def lifespan(app):
@@ -113,7 +115,9 @@ def create_app(data_dir=None):
         if not hmac.compare_digest(key.encode(),expected.encode()): raise HTTPException(401,'Invalid key')
         prompt=params.get('prompt','').strip()
         if not prompt: raise HTTPException(400,'prompt is required')
-        try: sid=manager.external_send(params.get('agent_id',''),prompt,params.get('session_id') or None)
+        sid=params.get('session_id','').strip() or None
+        if sid and not re.fullmatch(r'[A-Za-z0-9_.@-]{1,128}',sid): raise HTTPException(400,'session_id must be 1-128 characters of A-Z, a-z, 0-9, _ . @ -')
+        try: sid=manager.external_send(params.get('agent_id',''),prompt,sid)
         except (KeyError,StopIteration): raise HTTPException(404,'Unknown agent or session')
         return PlainTextResponse('Message Sent',headers={'X-Session-Id':sid})
     @app.get('/api/me')
@@ -186,9 +190,10 @@ def create_app(data_dir=None):
         atomic_write(directory/('avatar'+ext),data)
         return await agents.patch(aid,{'avatar':'file'})
     @app.get('/api/agents/{aid}/sessions')
-    async def agent_sessions(aid:str,_:None=Depends(require)):
+    async def agent_sessions(aid:str,offset:int=0,limit:int=0,_:None=Depends(require)):
         agents.get(aid)
-        return sorted_sessions(aid)
+        rows=sorted_sessions(aid)
+        return rows[max(0,offset):max(0,offset)+limit] if limit>0 else rows
     @app.get('/api/agents/{aid}/search')
     async def agent_search(aid:str,q:str='',limit:int=50,_:None=Depends(require)):
         agent=agents.get(aid)
@@ -517,8 +522,10 @@ def create_app(data_dir=None):
     # Modules register their own routes; order matters only for the SPA catch-all below, which must stay last.
     core.modules['agents']=SimpleNamespace(settings=lambda:config.config.builtin_mcp,
         agents=lambda:[*config.config.agents,manager.agent(TEMP_AGENT)],
-        sessions=lambda:list(index.sessions.values()),search=agent_search,running=manager.running)
-    for module in (more_agents, builtin, chat, workflow, automations, asr, imagegen): module.mount(app,core)
+        sessions=lambda:list(index.sessions.values()),search=agent_search,running=manager.running,
+        models=lambda:list(dict.fromkeys(MODELS+config.config.defaults.custom_models)),efforts=EFFORTS,
+        reconfigure=manager.reconfigure)
+    for module in (more_agents, builtin, channels, chat, workflow, automations, asr, imagegen): module.mount(app,core)
     dist=Path(__file__).resolve().parents[1]/'web'/'dist'
     if dist.exists():
         assets=dist/'assets'

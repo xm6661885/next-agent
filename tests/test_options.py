@@ -66,7 +66,8 @@ def test_uploads_go_to_agent_cwd(tmp_path):
     service=UploadService(SimpleNamespace(uploads=tmp_path/'data'),index,manager)
     class F:
         filename='a b.png'
-        async def read(self,n): return b'x'
+        import io
+        file=io.BytesIO(b'x')
     record=asyncio.run(service.save('s',F()))
     assert record['path'].startswith(str(tmp_path/'uploads'))
     service.remove_session('s')

@@ -275,7 +275,7 @@ async def test_rest_auth_and_task_list(builtin):
 
 
 def test_builtin_config_and_agent_fields(logged, app):
-    defaults = dict(enabled=False, history=True, collab=True)
+    defaults = dict(enabled=False, history=True, collab=True, channels=True)
     assert logged.get('/api/config').json()['builtin_mcp']==defaults
     assert logged.patch('/api/config', json={'builtin_mcp': {'enabled': True, 'history': False}}).status_code==200
     assert logged.get('/api/config').json()['builtin_mcp']=={**defaults, 'enabled': True, 'history': False}

@@ -1,12 +1,13 @@
 """Attachment storage and SDK content construction."""
+import asyncio
 import base64
+import os
 import mimetypes
 import re
 import shutil
 from pathlib import Path
 from uuid import uuid4
 from fastapi import HTTPException
-from .paths import atomic_write
 
 IMAGE_MIMES = {'image/png','image/jpeg','image/gif','image/webp'}
 
@@ -36,16 +37,22 @@ class UploadService:
                 del self.index.uploads[fid]
         shutil.rmtree(self.paths.uploads / sid, ignore_errors=True)
 
+    @staticmethod
+    def _write(path, source):
+        """Stream to disk so large files never sit in RAM."""
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(path, 'wb') as out:
+            shutil.copyfileobj(source, out, 1024 * 1024)
+        os.chmod(path, 0o600)
+        return path.stat().st_size
+
     async def save(self, sid, file):
-        content = await file.read(50 * 1024 * 1024 + 1)
-        if len(content) > 50 * 1024 * 1024:
-            raise HTTPException(413, 'File is too large')
         fid = uuid4().hex
         name = safe_name(file.filename or 'file')
         path = self.folder(sid) / f'{fid[:8]}-{name}'
-        atomic_write(path, content)
+        size = await asyncio.to_thread(self._write, path, file.file)
         mime = mimetypes.guess_type(name)[0] or 'application/octet-stream'
-        record = dict(id=fid, name=name, mime=mime, size=len(content), path=str(path.resolve()),
+        record = dict(id=fid, name=name, mime=mime, size=size, path=str(path.resolve()),
                       url=f'/api/uploads/{sid}/{fid}', is_image=mime in IMAGE_MIMES)
         self.index.uploads[fid] = {'session_id': sid, **record}
         self.index.save()

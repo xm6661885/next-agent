@@ -28,3 +28,27 @@ async def test_external_strictly_serial(app):
     FakeClaudeSDKClient.instances[1].push(result(s2,.1))
     await until(lambda:manager.runtimes[s2].state=='idle')
     await manager.shutdown()
+
+def test_external_custom_session_id(client):
+    client.post('/api/login',json={'password':'070827'})
+    client.patch('/api/config',json={'server':{'api_key':'secret'}})
+    client.cookies.clear()
+    q={'prompt':'hi','agent_id':'claude','key':'secret'}
+    assert client.get('/api/external/send',params={**q,'session_id':'bad/id'}).status_code==400
+    r=client.get('/api/external/send',params={**q,'session_id':'123@chatroom'})
+    assert r.status_code==200 and r.headers['x-session-id']=='123@chatroom'
+    sessions=client.app.state.manager.index.sessions
+    assert sessions['123@chatroom']['origin']=='external'
+    r=client.get('/api/external/send',params={**q,'session_id':'123@chatroom'})
+    assert r.headers['x-session-id']=='123@chatroom' and len([s for s in sessions if s=='123@chatroom'])==1
+
+@pytest.mark.asyncio
+async def test_external_custom_id_uses_uuid_for_cli(app):
+    from uuid import UUID
+    manager=app.state.manager
+    sid=manager.external_send('claude','hi','wxid_abc')
+    await until(lambda:FakeClaudeSDKClient.instances and FakeClaudeSDKClient.instances[0].queries)
+    UUID(FakeClaudeSDKClient.instances[0].options.session_id)
+    FakeClaudeSDKClient.instances[0].push(result(sid,.1))
+    await until(lambda:manager.runtimes[sid].state=='idle')
+    await manager.shutdown()

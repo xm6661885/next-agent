@@ -10,15 +10,16 @@ Global, in `agents.toml`:
 enabled = false      # master switch
 history = true       # category switches (only matter when enabled)
 collab = true
+channels = true
 ```
 Per agent (`[[agents]]` and `[temp_agent]`), new `AgentSettings` fields:
-- `builtin_mcp: {enabled?, history?, collab?}`: each key that is present overrides the global value;
+- `builtin_mcp: {enabled?, history?, collab?, channels?}`: each key that is present overrides the global value;
   absent keys follow the global value. Default `{}`.
 - `as_subagent: bool = false`: whether collaboration tools may start tasks on this agent. More Agents agents use the existing
   `as_subagent` in `more_agents.toml`.
 
 Effective categories for a session = master && category, after the agent override. If none are on, no server is
-injected. Sessions with `origin == "subagent"` never get `collab` (no nested delegation). Every `mcp__next__*` tool is
+injected. `channels` is only on when the agent has an enabled channel not bound to this session. Sessions with `origin == "subagent"` never get `collab` (no nested delegation). Every `mcp__next__*` tool is
 added to `allowed_tools`, so it never asks for permission. The in-process server instance is excluded from
 `options_key`; the effective category set stands in for it, so toggling a category restarts an idle CLI like any other
 option change.
@@ -60,6 +61,16 @@ A task is one session on the target agent, created by `core.bridge.start_claude`
 `{task_id, module, agent_id, session_id, title, state, result: {text, stop_reason, is_error, error} | null, created_at}`; `state`
 is the target session state. Tasks live in memory in the builtin module (the session itself is durable, and
 `parent` on it records the link); after a restart `task_status` falls back to looking up sessions by `parent`.
+
+### channels (message the user through the agent's channels)
+| Tool | Input | Result |
+|---|---|---|
+| `channels_list` | `{}` | `[{channel_id, name, type, default_chat, chats: [id]}]`: enabled channels bound to the caller's agent, except the one bound to the calling session |
+| `channel_send` | `{channel_id, text?, files?: [abs path], chat_id?}` | `{channel_id, chat_id, messages}` |
+
+The message starts with `[<agent name> · <session title>]`. `chat_id` defaults to the chat that last wrote to the
+channel, else the first `allow_from` id, and must be one of those. A reply to these messages in the chat app is routed
+back to the calling session as a new turn. See `protocol-channels.md`.
 
 ## REST
 | Method | Path | Body | Result |

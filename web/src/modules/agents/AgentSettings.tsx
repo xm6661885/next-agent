@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, request } from '../../lib/api'
-import { agents, meta, toast, toastError } from '../../lib/store'
+import { agents, meta, toast, toastError, channelsVersion } from '../../lib/store'
 import { TEMP_AGENT, back, navigate } from '../../lib/router'
 import { Avatar, CRAB_COLORS, Crab } from '../../components/crab'
 import { BackButton, Segmented, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
 import { IconChevronDown, IconTrash } from '../../components/icons'
 import { FileOutputFields, GenUIFields, IdleFields, ModelFields, OverrideCard, PermissionFields, SystemPromptFields } from '../../components/SettingGroups'
+import { ChannelsBlock } from './ChannelsBlock'
+import { channelsApi } from './channelsApi'
 import type { Agent, ConfigForm, Effective, OverrideGroup } from '../../lib/types'
 
 const GROUP_FIELDS: Record<OverrideGroup, (keyof Effective)[]> = {
@@ -33,6 +35,7 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
   const [a, setA] = useState<Partial<Agent> | null>(isNew ? { ...BLANK } : null)
   const [orig, setOrig] = useState('')
   const [saving, setSaving] = useState(false)
+  const [stamps, setStamps] = useState<Record<string, boolean>>({})
   const [claudeMd, setClaudeMd] = useState<{ content: string; path: string; exists: boolean } | null>(null)
   const [mdDirty, setMdDirty] = useState(false)
   const [rulesOpen, setRulesOpen] = useState(false)
@@ -120,6 +123,11 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
     try {
       const saved = isNew ? await api.createAgent(body) : await api.updateAgent(agentId!, body)
       if (mdDirty && claudeMd && !isNew) await api.putClaudeMd(saved.id, claudeMd.content)
+      if (!isNew && Object.keys(stamps).length) {
+        await Promise.all(Object.entries(stamps).map(([id, v]) => channelsApi.update(id, { timestamp: v })))
+        setStamps({})
+        channelsVersion.value++
+      }
       agents.value = null
       toast(isNew ? 'Agent created' : 'Saved')
       if (isNew) navigate({ name: 'agent', agentId: saved.id }, { replace: true })
@@ -159,7 +167,7 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
     } catch (err) { toastError(err) }
   }
 
-  const dirty = isNew || JSON.stringify({ ...a, status: undefined }) !== JSON.stringify({ ...JSON.parse(orig || '{}'), status: undefined }) || mdDirty
+  const dirty = isNew || JSON.stringify({ ...a, status: undefined }) !== JSON.stringify({ ...JSON.parse(orig || '{}'), status: undefined }) || mdDirty || Object.keys(stamps).length > 0
     || ['env', 'mcp_servers', 'agents', 'extra_args'].some((k) => {
       try { return JSON.stringify(JSON.parse((json as any)[k] || '{}')) !== JSON.stringify((JSON.parse(orig || '{}') as any)[k] || {}) } catch { return true }
     })
@@ -311,7 +319,7 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
 
           <div class="group-title">Built-in tools</div>
           <div class="group">
-            {([['enabled', 'Built-in tools'], ['history', 'History'], ['collab', 'Collaboration']] as const).map(([k, label]) => {
+            {([['enabled', 'Built-in tools'], ['history', 'History'], ['collab', 'Collaboration'], ['channels', 'Channels']] as const).map(([k, label]) => {
               const cur = a.builtin_mcp?.[k]
               const g = form?.builtin_mcp?.[k]
               return (
@@ -329,6 +337,8 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
               <Switch on={!!a.as_subagent} onChange={(v) => set('as_subagent', v)} label="Available as a subagent" />
             </div>
           </div>
+
+          {!isNew && !isTemp && <ChannelsBlock agentId={agentId!} pending={stamps} setPending={setStamps} />}
 
           {globalMcp && <>
             <div class="group-title">Global MCP servers</div>

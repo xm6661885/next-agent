@@ -3,7 +3,7 @@ import asyncio
 import os
 import logging
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 from collections import deque
 from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage, StreamEvent, UserMessage
 from .config import TEMP_AGENT, temp_agent, effective
@@ -69,6 +69,9 @@ def kill_cli(client):
 class SessionRuntime:
     def __init__(self, manager, sid):
         self.manager, self.sid = manager, sid
+        # The CLI only accepts UUID session ids; external callers may pick any id (e.g. a WeChat chat id).
+        try: self.cli_sid = str(UUID(sid))
+        except ValueError: self.cli_sid = str(uuid4())
         self.session = manager.index.sessions[sid]
         self.state = 'offline'
         self.seq = 0
@@ -178,7 +181,8 @@ class SessionRuntime:
         agent = self.manager.session_agent(self.session)
         return build_options(agent,self.session,self.manager.config.config.defaults,self.manager.config.config.server,
                              None,custom_md_path=self.manager.paths.agents/agent.id/'CLAUDE.md',
-                             builtin=self.manager.core.modules.get('builtin') if self.manager.core else None)
+                             builtin=self.manager.core.modules.get('builtin') if self.manager.core else None,
+                             channels=self.manager.core.modules.get('channels') if self.manager.core else None)
 
     async def _connect(self):
         self.queue_position = self.manager.queue_position()
@@ -214,10 +218,11 @@ class SessionRuntime:
                                  self.permissions.make_can_use_tool(),resume=resume,fork=bool(fork),
                                  resume_at=fork.get('at_uuid') if fork else None,
                                  resume_session_at=self.resume_at,
-                                 new_session_id=self.fresh_session_id or self.sid if not resume else None,
+                                 new_session_id=self.fresh_session_id or self.cli_sid if not resume else None,
                                  stderr=self.stderr_tail.append,
                                  custom_md_path=self.manager.paths.agents/agent.id/'CLAUDE.md',
-                                 builtin=self.manager.core.modules.get('builtin') if self.manager.core else None)
+                                 builtin=self.manager.core.modules.get('builtin') if self.manager.core else None,
+                             channels=self.manager.core.modules.get('channels') if self.manager.core else None)
             self.options_key = options_key(opts)
             self.client = ClaudeSDKClient(opts)
             await self.client.connect()
@@ -372,7 +377,7 @@ class SessionRuntime:
                 self.emit(self.items.notice('info',f"Model switched to {command[1] or 'default'}"))
 
     async def _query(self, content, item_id=None, priority=None):
-        sdk_id=self.session.get('sdk_session_id') or self.fresh_session_id or self.sid
+        sdk_id=self.session.get('sdk_session_id') or self.fresh_session_id or self.cli_sid
         found=self.items.find(item_id) if item_id else None
         message={'type':'user','message':{'role':'user','content':content},'parent_tool_use_id':None,'session_id':sdk_id}
         # Our own uuid lets cancel_async_message withdraw the message while it waits in the CLI queue.
@@ -607,9 +612,9 @@ class RuntimeManager:
         """Queue an external message. Messages for one agent run strictly one after another."""
         self.agent(aid)
         if aid==TEMP_AGENT and not sid: raise KeyError(aid)
-        if sid and self.index.sessions.get(sid,{}).get('agent_id')!=aid: raise KeyError(sid)
-        if not sid:
-            sid=self.index.create(aid,prompt[:60],origin='external')['id']
+        if sid and sid in self.index.sessions and self.index.sessions[sid]['agent_id']!=aid: raise KeyError(sid)
+        if not sid or sid not in self.index.sessions:
+            sid=self.index.create(aid,prompt[:60],origin='external',sid=sid)['id']
             self.session_state(self.get_or_create(sid))
         queue=self.external_queues.setdefault(aid,asyncio.Queue())
         queue.put_nowait((sid,prompt))

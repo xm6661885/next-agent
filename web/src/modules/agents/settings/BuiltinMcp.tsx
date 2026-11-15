@@ -20,6 +20,10 @@ const CATS = [
     ['task_stop', 'Stop it.'],
     ['task_list', 'Tasks started by this conversation.'],
   ] },
+  { key: 'channels', label: 'Channels', hint: 'Let other sessions of an agent send messages and files to the Telegram channels bound to that agent.', tools: [
+    ['channels_list', 'Channels bound to this agent, with the chats they can reach.'],
+    ['channel_send', 'Send text and files to a channel chat.'],
+  ] },
 ] as const
 
 export function BuiltinMcpSettings({ title }: { title: string }) {

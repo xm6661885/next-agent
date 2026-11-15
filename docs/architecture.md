@@ -12,6 +12,7 @@ is the core (auth, paths, TOML store helpers, global event feed) and a few narro
 | Built-in MCP | `server/builtin/` | settings pages + tool cards in the Claude chat | `data/config/agents.toml` (`builtin_mcp`) | none |
 | Chat | `server/chat/` | `web/src/modules/chat` | `data/config/chat.toml` | `data/chat/` (sessions/messages/uploads; `assistants/<aid>/files/`; `memory/<aid>.json`) |
 | Workflow | `server/workflow/` (core/extra/user cards, HTTP triggers) | `web/src/modules/workflow` | `data/config/workflow.toml` | `data/workflow/` (`app.db` incl. per-workflow trigger tokens, `plugins/`, `workspace/`) |
+| Channels | `server/channels/` (Telegram bots -> one Claude session each) | Settings > Channels, agent settings | `data/config/channels.toml` | `data/channels/` (`state.json`, `tmp/`) |
 | Automations | `server/automations/` | `web/src/modules/automations` | `data/config/automations.toml` | `data/automations/` |
 | Speech to text | `server/asr/` | More tab | `data/config/asr.toml` | `data/asr/` |
 | Image generation | `server/imagegen/` | More tab | `data/config/imagegen.toml` | `data/imagegen/` |
@@ -38,7 +39,7 @@ live in `web/src/components`.
 
 ## Contracts
 - `docs/protocol.md`: core + Agents (Claude) REST/WS, config layout and migration, settings API.
-- `docs/protocol-more-agents.md`, `docs/protocol-chat.md`, `docs/protocol-workflow.md`, `docs/protocol-automations.md`, `docs/protocol-apps.md`, `docs/builtin-mcp.md`.
+- `docs/protocol-more-agents.md`, `docs/protocol-channels.md`, `docs/protocol-chat.md`, `docs/protocol-workflow.md`, `docs/protocol-automations.md`, `docs/protocol-apps.md`, `docs/builtin-mcp.md`.
 
 ## AgentBridge (`server/bridge.py`, `core.bridge`)
 Runs work on Agents-module sessions for other modules. Claude sessions go through the normal `RuntimeManager`
@@ -60,6 +61,9 @@ async def send(module, session_id, prompt)      # module 'agents' | 'more_agents
 async def stop(module, session_id)              # interrupt
 def view(module, session_id) -> dict            # Session / More Agents session
 def items(module, session_id) -> list           # transcript items (Claude: history + live)
+# For message channels (Claude only): create_claude(agent_id, title, origin) -> sid; upload(sid, name, path) -> record;
+# deliver(sid, text, uploads, prefix) -> pending item id (steers a running turn); control(sid, set_model|set_effort|compact|interrupt, value);
+# permission_reply(sid, pid, decision, message, answers, mode); runtime(sid) for event subscription.
 ```
 More Agents kinds live under `server/more_agents/kinds/`; the shared runtime owns queues, result futures, prompts and persistence.
 ACP retains its TCP transport; Codex owns one supervised stdio process per agent and routes by threadId.
