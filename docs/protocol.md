@@ -279,6 +279,10 @@ and sessions with pending permissions or questions. Their `pending` is the combi
 
 `ConfigForm.server` is stored in `core.toml`; `defaults` and `pricing` in `agents.toml` (see "Config files").
 `ConfigForm` also has `"builtin_mcp": BuiltinMcp` (see `docs/builtin-mcp.md`; PATCH merges key by key).
+It also has `"titles": {enabled, base_url, api_key, model, prompt}` (agents.toml `[titles]`; PATCH merges key by key)
+and `default_title_prompt`. When on, the first message of a Claude session (web, channel, bridge) still sets the
+title at once; then an OpenAI-compatible `POST <base_url>/chat/completions` (system = `prompt` or the built-in,
+user = the message) replaces it unless the session was renamed meanwhile. Failures keep the first-message title.
 
 ### Data layout
 
@@ -317,7 +321,7 @@ when it changes on disk. Comments are kept on every write.
 | File | Owner | Tables |
 |---|---|---|
 | `core.toml` | core | `[server]`: `host`, `port`, `password_hash`, `api_key` (external API), and the Claude CLI setup shared by Agents and Workflow: `cli_path`, `max_concurrent`, `anthropic_base_url`, `anthropic_api_key` |
-| `agents.toml` | Agents (Claude) | `groups`, `[defaults]`, `[pricing]`, `[builtin_mcp]`, `[[agents]]`, `[temp_agent]`, `[extensions]` |
+| `agents.toml` | Agents (Claude) | `groups`, `[defaults]`, `[pricing]`, `[builtin_mcp]`, `[titles]`, `[[agents]]`, `[temp_agent]`, `[extensions]` |
 | `more_agents.toml` | More Agents | see `docs/protocol-more-agents.md` |
 | `chat.toml` | Chat | see `docs/protocol-chat.md` |
 | `workflow.toml` | Workflow | see `docs/protocol-workflow.md` |

@@ -2,6 +2,8 @@
 import json
 import math
 import os
+import re
+import uuid
 import time
 from pathlib import Path
 from typing import Literal
@@ -11,9 +13,29 @@ from .cli import (_task_folder_name, _validate_script_layout, _parse_one_off_tim
 from .scheduler import compute_next_run
 
 
+class Wake(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    agent_id: str = Field(min_length=1)
+    prompt: str
+    source_session_id: str | None = None
+    max_runs: int | None = Field(default=None, ge=1)
+    until: float | None = Field(default=None, allow_inf_nan=False)
+
+
+class WakePatch(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    agent_id: str | None = None
+    prompt: str | None = None
+    source_session_id: str | None = None
+    max_runs: int | None = Field(default=None, ge=1)
+    until: float | None = Field(default=None, allow_inf_nan=False)
+
+
 class CreateTask(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    name: str
+    name: str = ''
+    action: Literal['script', 'wake'] = 'script'
+    wake: Wake | None = None
     description: str = ''
     script: str = ''
     args: list[str] = Field(default_factory=list)
@@ -37,6 +59,7 @@ class EditTask(BaseModel):
     one_off_trigger: Literal['immediate', 'scheduled'] | None = None
     scheduled_at: float | None = Field(default=None, allow_inf_nan=False)
     scheduled_at_local: str | None = None
+    wake: WakePatch | None = None
 
 
 def schedule_fields(name, kind, body, existing=None):
@@ -75,6 +98,33 @@ def description(value):
     return value
 
 
+def wake_value(wake, agents):
+    if wake['agent_id'] not in agents: raise ValueError('Agent not found')
+    if not wake['prompt'].strip(): raise ValueError('Wake prompt is required')
+    return wake
+
+
+def wake_name(title, taken):
+    slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:40] or uuid.uuid4().hex[:8]
+    name, n = f'wake-{slug}', 1
+    while taken(name): n += 1; name = f'wake-{slug}-{n}'
+    return name
+
+
+def wake_fields(body, agents, taken):
+    if body.wake is None: raise ValueError('wake is required for wake tasks')
+    if body.schedule_type == 'webhook': raise ValueError('Wake tasks cannot be webhook-triggered')
+    values = body.model_dump(exclude_none=True)
+    title = description(body.description)
+    name = _task_folder_name(body.name) if body.name.strip() else wake_name(title, taken)
+    if taken(name): raise ValueError('Task name already exists')
+    fields = dict(name=name, description=title, args=[], script='', task_kind=body.task_kind, enabled=body.enabled,
+                  action='wake', wake=wake_value(body.wake.model_dump(), agents))
+    fields.update(schedule_fields(name, body.task_kind, values))
+    if body.task_kind == 'one_off': fields.update(enabled=True, one_off_state='pending')
+    return fields
+
+
 def create_fields(cfg, body):
     values = body.model_dump(exclude_none=True)
     # Default None timestamps must not override the immediate trigger.
@@ -102,14 +152,17 @@ def create_fields(cfg, body):
     return fields
 
 
-def edit_fields(cfg, task, body):
+def edit_fields(cfg, task, body, agents=()):
     values = body.model_dump(exclude_unset=True)
     if not values: raise ValueError('没有要修改的内容')
-    if any(value is None for key, value in values.items() if key != 'schedule_value'):
+    if any(value is None for key, value in values.items() if key not in ('schedule_value', 'wake')):
         raise ValueError('修改字段不能为 null')
     if task['task_kind'] == 'one_off' and task['one_off_state'] != 'pending':
         raise ValueError('一次性任务只能在等待执行时编辑')
     fields = {}
+    if 'wake' in values:
+        if task.get('action') != 'wake': raise ValueError('wake only applies to wake tasks')
+        fields['wake'] = wake_value({**json.loads(task['wake']), **body.wake.model_dump(exclude_unset=True)}, agents)
     if 'description' in values: fields['description'] = description(body.description)
     if 'args' in values: fields['args'] = body.args
     if 'script' in values:
@@ -121,8 +174,9 @@ def edit_fields(cfg, task, body):
     return fields
 
 
-def view(task):
-    return {**task, 'running': bool(task['running_pid']), 'args_list': json.loads(task['args'])}
+def view(task, running=()):
+    return {**task, 'running': bool(task['running_pid']) or task['id'] in running, 'args_list': json.loads(task['args']),
+            'wake': json.loads(task['wake']) if task.get('wake') else None}
 
 
 def list_scripts(scripts_dir, registered_scripts=None):

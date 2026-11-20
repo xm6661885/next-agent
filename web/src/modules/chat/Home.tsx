@@ -5,7 +5,7 @@ import { chatVersion, moduleSessions, toastError } from '../../lib/store'
 import { navigate } from '../../lib/router'
 import { Spark } from '../../components/crab'
 import { Sheet, TopBar, confirmDialog, promptDialog, useScrolled } from '../../components/ui'
-import { IconChat, IconEdit, IconPlus, IconTrash } from '../../components/icons'
+import { IconChat, IconCheckAll, IconEdit, IconPlus, IconTrash } from '../../components/icons'
 import { haptic, relTime } from '../../lib/util'
 import { DEFAULT_ASSISTANT, chatApi, modelLabel, type Assistant, type ChatMeta, type ChatSession } from './api'
 import { AssistantAvatar } from './chat/Chat'
@@ -37,6 +37,7 @@ export function ChatHome() {
   const { scrolled, onScroll, ref } = useScrolled()
   const [list, setList] = useState<Assistant[] | null>(cache)
   const [meta, setMeta] = useState<ChatMeta | null>(null)
+  const chatSessions = Object.values(moduleSessions.value).filter((s) => s.module === 'chat')
   const stamp = Object.values(moduleSessions.value).filter((s) => s.module === 'chat')
     .map((s) => `${s.id}${s.title}${s.updated_at}${s.state}`).join()
   useEffect(() => {
@@ -46,11 +47,19 @@ export function ChatHome() {
   }, [chatVersion.value, stamp])
   useEffect(() => { chatApi.meta().then(setMeta).catch(() => {}) }, [chatVersion.value])
   const noModels = meta && !meta.models.length
+  const hasUnread = chatSessions.some((s) => s.unread)
+  const markAllRead = async () => {
+    try { await Promise.all(chatSessions.filter((s) => s.unread).map((s) => chatApi.markRead(s.id))) }
+    catch (err) { toastError(err) }
+  }
 
   return (
     <div class="page">
       <TopBar scrolled={scrolled}
-        right={<div class="topbar-actions"><button class="icon-btn" aria-label="New assistant" onClick={() => navigate({ name: 'new-assistant' })}><IconPlus /></button></div>}>
+        right={<div class="topbar-actions">
+          <button class="icon-btn" aria-label="Mark all as read" disabled={!hasUnread} onClick={markAllRead}><IconCheckAll /></button>
+          <button class="icon-btn" aria-label="New assistant" onClick={() => navigate({ name: 'new-assistant' })}><IconPlus /></button>
+        </div>}>
         {scrolled && <span class="fade-in">Chat</span>}
       </TopBar>
       <div class="page-scroll" ref={ref} onScroll={onScroll}>

@@ -246,6 +246,16 @@ def cmd_create(args):
     return 0
 
 
+WAKE_ONLY = "错误: wake tasks are managed via the web UI or the wake_* built-in tools"
+
+
+def _refuse_wake(task):
+    if task.get("action") == "wake":
+        print(WAKE_ONLY, file=sys.stderr)
+        return True
+    return False
+
+
 def cmd_list(args):
     cfg, cfg_path, db = _load()
     tasks = db.list_tasks()
@@ -290,7 +300,9 @@ def cmd_list(args):
                 sched = f"每{t['schedule_value']}秒"
         desc = f" — {t['description']}" if t.get("description") else ""
         group_label = t.get("group_name") or "未分组"
-        print(f"[{t['id']:>3}] {t['name']:<20} {t['script']:<42} {sched:<24} {status} [{group_label}]{desc}")
+        target = f"[wake] {t['description']}" if t.get("action") == "wake" else t["script"]
+        if t.get("action") == "wake": desc = ""
+        print(f"[{t['id']:>3}] {t['name']:<20} {target:<42} {sched:<24} {status} [{group_label}]{desc}")
     return 0
 
 
@@ -378,6 +390,8 @@ def cmd_edit(args):
     task = db.get_task_by_name(args.name) if not args.name.isdigit() else db.get_task(int(args.name))
     if not task:
         print(f"错误: 未找到任务: {args.name}", file=sys.stderr)
+        return 1
+    if _refuse_wake(task):
         return 1
     kind = task.get("task_kind", "recurring")
     fields = {}
@@ -512,6 +526,8 @@ def cmd_run(args):
     task = db.get_task_by_name(args.name) if not args.name.isdigit() else db.get_task(int(args.name))
     if not task:
         print(f"错误: 未找到任务: {args.name}", file=sys.stderr)
+        return 1
+    if _refuse_wake(task):
         return 1
     is_one_off = task.get("task_kind", "recurring") == "one_off"
     if is_one_off and args.force:

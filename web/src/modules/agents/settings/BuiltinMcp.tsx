@@ -24,12 +24,18 @@ const CATS = [
     ['channels_list', 'Channels bound to this agent, with the chats they can reach.'],
     ['channel_send', 'Send text and files to a channel chat.'],
   ] },
+  { key: 'wake', label: 'Wake-ups', hint: 'Let an agent schedule a new session of itself, at a time or on a repeat, with a handoff prompt.', tools: [
+    ['wake_create', 'Schedule a new session at a time or on a repeat, with a handoff prompt.'],
+    ['wake_list', 'Wake-ups created by this agent.'],
+    ['wake_cancel', 'Cancel one.'],
+  ] },
 ] as const
 
 export function BuiltinMcpSettings({ title }: { title: string }) {
   const { form, setForm, dirty, saving, save } = useConfigForm()
   const b = form?.builtin_mcp
   const set = (k: string, v: boolean) => setForm((f) => f && { ...f, builtin_mcp: { ...f.builtin_mcp, [k]: v } })
+  const setText = (k: 'wake_guide' | 'wake_header', v: string) => setForm((f) => f && { ...f, builtin_mcp: { ...f.builtin_mcp, [k]: v } })
   const [subs, setSubs] = useState<{ module: string; id: string; name: string; description: string }[] | null>(null)
   useEffect(() => {
     Promise.all([api.agents(), request<{ id: string; name: string; description: string; as_subagent: boolean }[]>('GET', '/api/acp/agents').catch(() => [])]).then(([a, c]) => setSubs([
@@ -47,6 +53,23 @@ export function BuiltinMcpSettings({ title }: { title: string }) {
             <div key={c.key} class="row"><span class="label">{c.label}<span class="hint">{c.hint}</span></span>
               <Switch on={b[c.key]} disabled={!b.enabled} onChange={(v) => set(c.key, v)} label={c.label} /></div>
           ))}
+        </div>
+      </>}
+      {b && <>
+        <div class="group-title">Wake-up prompts</div>
+        <div class="group">
+          <label class="field"><span class="flabel">Handoff guide</span>
+            <textarea class="input" rows={8} disabled={!b.enabled || !b.wake} value={b.wake_guide} placeholder={form?.default_wake_guide}
+              onInput={(e) => setText('wake_guide', (e.target as HTMLTextAreaElement).value)} />
+            <span class="fhint">Appended to the system prompt when wake-ups are on. It teaches the model to write a self-contained prompt for a future session that has no memory. Empty uses the built-in text shown above.</span>
+            {!!b.wake_guide && <button class="btn small" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => setText('wake_guide', '')}>Reset to default</button>}
+          </label>
+          <label class="field"><span class="flabel">Wake header</span>
+            <textarea class="input" rows={5} disabled={!b.enabled || !b.wake} value={b.wake_header} placeholder={form?.default_wake_header}
+              onInput={(e) => setText('wake_header', (e.target as HTMLTextAreaElement).value)} />
+            <span class="fhint">Prepended to every woken session's prompt. Placeholders: {'{title}'} {'{task_id}'} {'{run}'} {'{max_runs}'} {'{source_session_id}'} {'{now}'}. Empty uses the built-in text shown above.</span>
+            {!!b.wake_header && <button class="btn small" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => setText('wake_header', '')}>Reset to default</button>}
+          </label>
         </div>
       </>}
       <div class="group-title">What the model gets</div>

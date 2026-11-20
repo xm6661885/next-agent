@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from collections import deque
 from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage, StreamEvent, UserMessage
 from .config import TEMP_AGENT, temp_agent, effective
+from . import titles
 from .history import load_items, page, transcript_parent
 from .items import ItemBuilder, is_synthetic_message
 
@@ -563,6 +564,7 @@ class SessionRuntime:
 class RuntimeManager:
     def __init__(self,paths,config,index,extensions):
         self.paths,self.config,self.index,self.extensions=paths,config,index,extensions
+        self.title_tasks=set()
         self.core=None
         self.runtimes={}
         self.semaphore=ResizableSemaphore(config.config.server.max_concurrent)
@@ -639,6 +641,7 @@ class RuntimeManager:
         if not runtime.session['title']:
             self.index.update(sid,title=prompt[:60])
             self.session_state(runtime)
+            self.auto_title(runtime,prompt)
         pending=runtime.emit(runtime.items.pending_user(prompt,list(attachments),None,queued=runtime.state in ('running','interrupting')))
         iid=pending['item']['id']
         runtime.submit(('send',{'content':content or prompt,'item':iid},req_id,events))
@@ -716,6 +719,22 @@ class RuntimeManager:
                 self.global_subscribers.discard(queue)
                 queue.get_nowait()
                 queue.put_nowait({'type':'__overflow__'})
+
+    def auto_title(self,runtime,text):
+        """Replace the first-message title with a generated one when [titles] is on; a rename in between wins."""
+        if not self.config.config.titles.enabled or not text.strip(): return
+        fallback=runtime.session['title']
+        async def run():
+            try: title=await titles.generate(self.config.config.titles,text)
+            except Exception as exc:
+                log.warning('Title generation failed: %s',exc)
+                return
+            if title and runtime.session.get('title')==fallback and runtime.sid in self.index.sessions:
+                self.index.update(runtime.sid,title=title)
+                self.session_state(runtime)
+        task=asyncio.create_task(run())
+        self.title_tasks.add(task)
+        task.add_done_callback(self.title_tasks.discard)
 
     def session_state(self,runtime):
         s=runtime.session

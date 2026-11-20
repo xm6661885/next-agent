@@ -1,9 +1,21 @@
-"""Service lifecycle. Task workers live in separate systemd scopes."""
+"""Service lifecycle. Script workers live in separate systemd scopes; wake tasks start Claude sessions."""
 import asyncio
+import json
+import logging
 import sqlite3
+import time
+from datetime import datetime
+from ..config import DEFAULT_WAKE_HEADER
 from .config import config_file, resolved, ensure_dirs
 from .db import DB
-from .scheduler import Scheduler
+from .scheduler import Scheduler, compute_next_run
+from .tasks import CreateTask, create_fields, view, wake_fields
+
+log = logging.getLogger('automations.wake')
+
+
+class Keep(dict):
+    def __missing__(self, key): return '{' + key + '}'
 
 
 class Automations:
@@ -14,12 +26,15 @@ class Automations:
         self.db = DB(self.cfg['data_dir'])
         self.scheduler = Scheduler(self.cfg, self.db)
         self.runner = self.scheduler.runner
-        self.connection = None
+        self.scheduler.wakes = self
+        self.connection = self.loop = None
+        self.wake_running, self.pending = set(), set()
 
     def emit(self):
         self.core.emit({'type': 'automations_changed', 'module': 'automations'})
 
     async def startup(self):
+        self.loop = asyncio.get_running_loop()
         self.db.recover_interrupted_runs()
         self.connection = sqlite3.connect(self.db.path)
         self.version = self.connection.execute('PRAGMA data_version').fetchone()[0]
@@ -27,6 +42,7 @@ class Automations:
 
     async def shutdown(self):
         await asyncio.to_thread(self.scheduler.stop)
+        for task in list(self.pending): task.cancel()
         if self.connection: self.connection.close()
 
     async def poll(self):
@@ -36,6 +52,107 @@ class Automations:
             if version != self.version:
                 self.version = version
                 self.emit()
+
+    # ---- wake tasks ----
+    def agent_ids(self):
+        return {a.id for a in self.core.modules['agents'].agents()}
+
+    async def create(self, body):
+        """Create a task from a CreateTask body (wake or script fields); returns its id."""
+        if body.action == 'wake':
+            fields = wake_fields(body, self.agent_ids(), self.db.get_task_by_name)
+        else:
+            if self.db.get_task_by_name(body.name.strip()): raise ValueError('Task name already exists')
+            fields = create_fields(self.cfg, body)
+        tid = self.db.create_task(**fields)
+        fresh = self.db.get_task(tid)
+        self.db.update_task(tid, next_run_at=compute_next_run(fresh) if fresh['enabled'] else None)
+        if fresh['task_kind'] == 'one_off' and fresh['one_off_trigger'] == 'immediate':
+            await asyncio.to_thread(self.scheduler.run_one_off_now, fresh)
+        self.emit()
+        return tid
+
+    def busy(self, task_id): return task_id in self.wake_running
+
+    def fire_sync(self, task, trigger):
+        """Scheduler-thread entry: fire a wake on the event loop and return its run id."""
+        return asyncio.run_coroutine_threadsafe(self.fire(task, trigger), self.loop).result()
+
+    def header(self, task, wake, run):
+        template = self.core.modules['agents'].settings().get('wake_header') or DEFAULT_WAKE_HEADER
+        values = dict(title=task['description'] or task['name'], task_id=task['id'], run=run,
+                      max_runs=f"/{wake['max_runs']}" if wake.get('max_runs') else '',
+                      source_session_id=wake.get('source_session_id') or 'none',
+                      now=datetime.now().astimezone().isoformat(timespec='minutes'))
+        try: return template.format_map(Keep(values))
+        except (ValueError, IndexError): return DEFAULT_WAKE_HEADER.format_map(Keep(values))
+
+    async def fire(self, task, trigger):
+        tid, wake = task['id'], json.loads(task['wake'])
+        if trigger in ('cron', 'interval') and wake.get('until') and time.time() >= wake['until']:
+            self.db.update_task(tid, enabled=0, next_run_at=None); return None
+        run_id = self.db.create_run(tid, trigger, None)
+        self.wake_running.add(tid)
+        try:
+            prompt = self.header(task, wake, self.db.count_runs(tid)) + '\n\n' + wake['prompt']
+            sid = self.core.bridge.start_claude(wake['agent_id'], prompt, title=task['description'] or task['name'],
+                                                origin='wake', parent=wake.get('source_session_id'))
+        except Exception:
+            log.exception('wake task %s failed to start', tid)
+            self.finished(task, run_id, -1); raise
+        self.db.set_run_session(run_id, sid)
+        self.db.update_task(tid, last_run_at=time.time())
+        self.limit(task, wake)
+        watcher = asyncio.create_task(self.watch(task, run_id, sid))
+        self.pending.add(watcher); watcher.add_done_callback(self.pending.discard)
+        self.emit()
+        return run_id
+
+    async def watch(self, task, run_id, sid):
+        code = 1
+        try: code = 1 if (await self.core.bridge.wait_claude(sid) or {}).get('is_error') else 0
+        except Exception: log.exception('wake task %s run %s failed', task['id'], run_id)
+        finally: self.finished(task, run_id, code)
+
+    def finished(self, task, run_id, code):
+        self.wake_running.discard(task['id'])
+        self.db.finish_run(run_id, code)
+        if task['task_kind'] == 'one_off': self.db.complete_one_off(task['id'], code)
+        self.emit()
+
+    def limit(self, task, wake):
+        """Disable a recurring wake once it reached max_runs or its until time."""
+        if task['task_kind'] == 'one_off': return
+        if (wake.get('max_runs') and self.db.count_runs(task['id']) >= wake['max_runs']) or \
+           (wake.get('until') and time.time() >= wake['until']):
+            self.db.update_task(task['id'], enabled=0, next_run_at=None)
+
+    async def stop_wake(self, task):
+        run = self.db.get_open_run(task['id'])
+        if not run or not run['session_id']: return False
+        await self.core.bridge.stop('agents', run['session_id']); return True
+
+    # Public API for the built-in MCP wake tools.
+    async def create_wake(self, agent_id, title, prompt, *, at=None, every=None, cron=None,
+                          source_session_id=None, max_runs=None, until=None):
+        """at: epoch (one-off); every: seconds or cron: expression (recurring). Returns the task view."""
+        wake = dict(agent_id=agent_id, prompt=prompt, source_session_id=source_session_id, max_runs=max_runs, until=until)
+        if at is not None: kind = dict(task_kind='one_off', one_off_trigger='scheduled', scheduled_at=at)
+        else: kind = dict(schedule_type='cron', schedule_value=cron) if cron else dict(schedule_type='interval', schedule_value=str(every))
+        tid = await self.create(CreateTask(action='wake', description=title, wake=wake, **kind))
+        return view(self.db.get_task(tid), self.wake_running)
+
+    def list_wakes(self, agent_id):
+        return [view(t, self.wake_running) for t in self.db.list_tasks()
+                if t['action'] == 'wake' and json.loads(t['wake'])['agent_id'] == agent_id]
+
+    def cancel_wake(self, agent_id, task_id):
+        task = next((t for t in self.list_wakes(agent_id) if t['id'] == task_id), None)
+        if task is None: raise ValueError('Wake not found for this agent')
+        if task['task_kind'] == 'one_off':
+            if not self.db.cancel_one_off(task_id): raise ValueError('Wake is not pending')
+        else: self.db.update_task(task_id, enabled=0, next_run_at=None)
+        self.emit()
 
     async def changed(self):
         self.cfg.update(resolved(self.config.data, self.core.paths.root))

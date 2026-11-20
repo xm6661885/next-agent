@@ -156,8 +156,9 @@ class AgentBridge:
         if not runtime.session['title']:
             self.manager.index.update(session_id,title=(text or (uploads[0]['name'] if uploads else ''))[:60])
             self.manager.session_state(runtime)
+            self.manager.auto_title(runtime,text)
         keys=('id','name','mime','size','path','url','is_image')
-        pending=runtime.emit(runtime.items.pending_user(text,[{k:a[k] for k in keys} for a in uploads],None,
+        pending=runtime.emit(runtime.items.pending_user(prefix+text if text else prefix.strip(),[{k:a[k] for k in keys} for a in uploads],None,
                                                         queued=runtime.state in ('running','interrupting')))
         iid=pending['item']['id']
         runtime.submit(('send',{'content':content,'item':iid},None,None))

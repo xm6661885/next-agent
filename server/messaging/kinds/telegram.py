@@ -11,7 +11,7 @@ from ..base import ChannelKind, Incoming
 
 log = logging.getLogger(__name__)
 PHOTO_TYPES = {'.jpg', '.jpeg', '.png', '.webp'}
-COMMANDS = [('model', 'Show or switch the model'), ('effort', 'Show or switch the reasoning effort'),
+COMMANDS = [('new', 'Start a new session'), ('model', 'Show or switch the model'), ('effort', 'Show or switch the reasoning effort'),
             ('compact', 'Compact the conversation'), ('stop', 'Stop the current turn'), ('help', 'Show help')]
 
 

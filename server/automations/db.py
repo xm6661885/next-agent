@@ -11,7 +11,8 @@ _lock = threading.Lock()
 # while a temporary task can be claimed and completed exactly once.  Version 3
 # adds a user-facing task description independent from the script filename.
 # Version 4 adds optional groups; task scripts remain in their original paths.
-SCHEMA_VERSION = 5
+# Version 6 adds wake tasks (action/wake) and the session a wake run started.
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -140,6 +141,16 @@ class DB:
                 conn.execute("ALTER TABLE tasks ADD COLUMN failure_ack_run_id INTEGER")
             version = 5
 
+        if version < 6:
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
+            if "action" not in columns:
+                conn.execute("ALTER TABLE tasks ADD COLUMN action TEXT NOT NULL DEFAULT 'script'")
+            if "wake" not in columns:
+                conn.execute("ALTER TABLE tasks ADD COLUMN wake TEXT")
+            if "session_id" not in {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}:
+                conn.execute("ALTER TABLE runs ADD COLUMN session_id TEXT")
+            version = 6
+
         if version < SCHEMA_VERSION:
             raise RuntimeError(f"unsupported AutoTask database migration from v{version}")
         # Kept out of SCHEMA so a v1 database can be opened before its ALTER
@@ -254,6 +265,8 @@ class DB:
         scheduled_at=None,
         one_off_trigger=None,
         one_off_state=None,
+        action="script",
+        wake=None,
     ):
         now = time.time()
         with _lock:
@@ -261,12 +274,13 @@ class DB:
             cur = conn.execute(
                 "INSERT INTO tasks ("
                 "name, description, script, args, schedule_type, schedule_value, enabled, created_at, updated_at, "
-                "task_kind, scheduled_at, one_off_trigger, one_off_state"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "task_kind, scheduled_at, one_off_trigger, one_off_state, action, wake"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     name, description or "", script, json.dumps(args), schedule_type, schedule_value,
                     int(enabled), now, now, task_kind, scheduled_at,
-                    one_off_trigger, one_off_state,
+                    one_off_trigger, one_off_state, action,
+                    None if wake is None else json.dumps(wake),
                 ),
             )
             conn.commit()
@@ -280,6 +294,8 @@ class DB:
         fields["updated_at"] = time.time()
         if "args" in fields and not isinstance(fields["args"], str):
             fields["args"] = json.dumps(fields["args"])
+        if isinstance(fields.get("wake"), dict):
+            fields["wake"] = json.dumps(fields["wake"])
         cols = ", ".join(f"{k} = ?" for k in fields)
         vals = list(fields.values()) + [task_id]
         with _lock:
@@ -405,7 +421,8 @@ class DB:
                 " WHERE runs.task_id = tasks.id AND runs.finished_at IS NOT NULL "
                 " ORDER BY runs.id DESC LIMIT 1) AS last_exit_code, "
                 "(SELECT MAX(id) FROM runs "
-                " WHERE runs.task_id = tasks.id AND runs.finished_at IS NOT NULL) AS last_finished_run_id "
+                " WHERE runs.task_id = tasks.id AND runs.finished_at IS NOT NULL) AS last_finished_run_id, "
+                "(SELECT COUNT(*) FROM runs WHERE runs.task_id = tasks.id) AS run_count "
                 "FROM tasks LEFT JOIN task_groups ON task_groups.id = tasks.group_id ORDER BY tasks.id"
             ).fetchall()
             conn.close()
@@ -449,6 +466,20 @@ class DB:
             )
             conn.commit()
             conn.close()
+
+    def set_run_session(self, run_id, session_id):
+        with _lock:
+            conn = self._connect()
+            conn.execute("UPDATE runs SET session_id = ? WHERE id = ?", (session_id, run_id))
+            conn.commit()
+            conn.close()
+
+    def count_runs(self, task_id):
+        with _lock:
+            conn = self._connect()
+            count = conn.execute("SELECT COUNT(*) FROM runs WHERE task_id = ?", (task_id,)).fetchone()[0]
+            conn.close()
+            return count
 
     def recover_interrupted_runs(self):
         """Keep detached live workers; fail abandoned runs and orphaned claims."""

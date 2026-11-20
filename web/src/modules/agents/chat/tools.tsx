@@ -7,6 +7,7 @@ import { highlightCode, langFromPath, escapeHtml } from './markdown'
 import { Spark } from '../../../components/crab'
 import { IconChevron, IconCheck, IconClose } from '../../../components/icons'
 import { shortPath } from '../../../lib/util'
+import { navigate } from '../../../lib/router'
 import { subagentView } from './Subagent'
 import { remoteTaskView, taskOf } from './RemoteTask'
 
@@ -45,6 +46,10 @@ export function toolSummary(it: ToolItem): { verb: string; arg: string } {
     const label: Record<string, string> = {
       history_list: 'History', history_search: 'Search history', history_read: 'Read history', agents_list: 'List agents',
       task_create: 'Delegate', task_status: 'Task status', task_send: 'Message task', task_stop: 'Stop task', task_list: 'Tasks' }
+    if (t === 'wake_create') {
+      const when = String(i.at || i.cron || (i.every_minutes ? `every ${i.every_minutes} min` : '') || (i.in_minutes ? `in ${i.in_minutes} min` : '') || '')
+      return { verb: 'Wake scheduled', arg: short([i.title, when].filter(Boolean).join(' \u00b7 '), 90) }
+    }
     return { verb: label[t] || t, arg: short(i.title || i.prompt || i.query || i.agent_id || i.task_id || i.session_id || '', 70) }
   }
   if (n.startsWith('mcp__')) {
@@ -57,6 +62,12 @@ export function toolSummary(it: ToolItem): { verb: string; arg: string } {
 
 function resultLines(s: string) {
   return s.split('\n').length
+}
+
+/** Automations task id in a wake_create result, if any. */
+function wakeTaskId(it: ToolItem): string | null {
+  if (it.name !== 'mcp__next__wake_create' || !it.result || it.result.is_error) return null
+  try { const r = JSON.parse(it.result.content); const id = r?.id ?? r?.task_id; return id !== undefined && id !== null ? String(id) : null } catch { return null }
 }
 
 function resultSummary(it: ToolItem): string {
@@ -84,6 +95,7 @@ export function ToolCard({ it, children }: { it: ToolItem; children?: Item[] }) 
   const err = !!it.result?.is_error
   const isTask = it.name === 'Task' || it.name === 'Agent'
   const remote = taskOf(it)
+  const wakeId = wakeTaskId(it)
 
   if (it.name === 'TodoWrite') return <TodoCard it={it} />
   if (it.name === 'AskUserQuestion' && it.result && it.input?.questions?.length) return <AnsweredQuestionCard it={it} />
@@ -106,6 +118,7 @@ export function ToolCard({ it, children }: { it: ToolItem; children?: Item[] }) 
           {!running && (it.duration_ms || 0) >= 1000 && <span class="tool-time">{fmtSecs(it.duration_ms!)}</span>}
           {autoOpenable && !running && !err && <DiffStat it={it} />}
           {isTask && <ViewAgent id={it.tool_use_id} />}
+          {wakeId && <button class="tool-view" onClick={() => navigate({ name: 'automation-task', taskId: wakeId })}>Open</button>}
           {remote && <button class="tool-view" onClick={() => { remoteTaskView.value = remoteTaskView.value?.task_id === remote.task_id ? null : remote }}>{remoteTaskView.value?.task_id === remote.task_id ? 'Hide' : 'Watch'}</button>}
         </div>
       )}

@@ -26,6 +26,7 @@ class Relay:
         self.live = None          # streaming message id
         self.live_text = ''
         self.prompts = {}         # permission id -> channel message id
+        self.sent = set()         # item ids already sent mid-turn (non-stream mode)
         self.task = asyncio.create_task(self.run())
 
     def track(self, iid, chat_id=None):
@@ -44,7 +45,7 @@ class Relay:
     def body(self, items):
         cfg = self.kind.config
         out = []
-        for kind, text in render.blocks([x for x in items if x['kind'] != 'user'], cfg.show_thinking, cfg.show_tools):
+        for kind, text in render.blocks([x for x in items if x['kind'] != 'user' and x['id'] not in self.sent], cfg.show_thinking, cfg.show_tools):
             if kind == 'text': text, _ = render.extract_files(text)
             if text.strip(): out.append((kind, text))
         return out
@@ -72,6 +73,7 @@ class Relay:
                     elif typ == '__overflow__':
                         return
                     if typ in ('item', 'delta', 'patch'): dirty = True
+                    if typ == 'item' and not self.kind.config.stream: await self.flush_done()
                 now = time.monotonic()
                 if self.runtime.state in ('running', 'queued', 'starting') and not self.kind.config.stream and now - last_typing > TYPING_INTERVAL:
                     last_typing = now
@@ -103,28 +105,24 @@ class Relay:
         except Exception as exc:
             log.warning('Channel stream edit failed: %s', exc)
 
-    async def flush_result(self, result):
+    async def flush_done(self):
+        """Non-stream mode: send the items that are finished (followed by a newer item) as they complete,
+        so text written between tool calls reaches the chat before the turn ends."""
         items = self.pending_items()
-        if result is not None:
-            end = next((i for i, x in enumerate(items) if x['id'] == result['id']), None)
-            items = items[:end + 1] if end is not None else []
-            # Queued items move to the end when Claude reads them, so a result that came before ours
-            # (a turn started elsewhere) is not an answer: keep waiting from our item.
-            answered = {x['id'] for x in items if x['kind'] == 'user' and x['id'] in self.waiting and not x.get('pending')}
-            if not answered: return
-            self.waiting -= answered
-            self.cursor = next(iter(self.waiting), None)
-        else:
-            self.waiting.clear()
-        files = []
-        for value in items:
-            if value['kind'] == 'text' and not value.get('parent_tool_use_id'):
-                files += render.extract_files(value['text'])[1]
-        parts = self.body(items)
-        if result is not None and result.get('is_error') and not any(k == 'text' for k, _ in parts):
-            parts.append(('text', 'Error: ' + (result.get('error') or result.get('text') or 'turn failed')))
-        if result is None and not parts: parts.append(('text', 'The session stopped.'))
-        live, self.live, self.live_text = self.live, None, ''
+        if not items or items[0].get('pending'): return
+        done = [x for x in items[:-1] if x['id'] not in self.sent and x['kind'] != 'user']
+        # Up to the last finished top-level text, so tool lines in between still merge into one message.
+        last = max((i for i, x in enumerate(done) if x['kind'] == 'text' and not x.get('parent_tool_use_id')
+                    and x.get('text', '').strip()), default=None)
+        if last is None: return
+        done = done[:last + 1]
+        parts = self.body(done)
+        files = [f for x in done if x['kind'] == 'text' and not x.get('parent_tool_use_id')
+                 for f in render.extract_files(x['text'])[1]]
+        self.sent.update(x['id'] for x in done)
+        await self.send_parts(parts, files)
+
+    async def send_parts(self, parts, files, live=None):
         sent = []
         for kind, text in parts:
             limit = self.kind.max_text - (60 if kind != 'text' else 0)
@@ -146,6 +144,30 @@ class Relay:
                 try: sent.append(await self.kind.send_text(self.chat_id, html.escape(str(exc)), str(exc)))
                 except Exception: pass
         if self.thread: self.service.remember(self.kind, sent, self.sid)
+
+    async def flush_result(self, result):
+        items = self.pending_items()
+        if result is not None:
+            end = next((i for i, x in enumerate(items) if x['id'] == result['id']), None)
+            items = items[:end + 1] if end is not None else []
+            # Queued items move to the end when Claude reads them, so a result that came before ours
+            # (a turn started elsewhere) is not an answer: keep waiting from our item.
+            answered = {x['id'] for x in items if x['kind'] == 'user' and x['id'] in self.waiting and not x.get('pending')}
+            if not answered: return
+            self.waiting -= answered
+            self.cursor = next(iter(self.waiting), None)
+        else:
+            self.waiting.clear()
+        files = []
+        for value in items:
+            if value['kind'] == 'text' and not value.get('parent_tool_use_id') and value['id'] not in self.sent:
+                files += render.extract_files(value['text'])[1]
+        parts = self.body(items)
+        if result is not None and result.get('is_error') and not any(k == 'text' for k, _ in parts):
+            parts.append(('text', 'Error: ' + (result.get('error') or result.get('text') or 'turn failed')))
+        if result is None and not parts: parts.append(('text', 'The session stopped.'))
+        live, self.live, self.live_text = self.live, None, ''
+        await self.send_parts(parts, files, live)
 
     # Interactive requests: tool permission, AskUserQuestion, ExitPlanMode.
     async def permission(self, request):

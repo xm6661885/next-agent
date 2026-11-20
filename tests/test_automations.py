@@ -11,7 +11,7 @@ def test_database_schema_and_groups(tmp_path):
     assert db.list_groups()==[{'id':gid,'name':'Test','task_count':1}]
     assert db.delete_group(gid)==1
     assert db.get_task(tid)['group_id'] is None
-    assert db._connect().execute('PRAGMA user_version').fetchone()[0]==5
+    assert db._connect().execute('PRAGMA user_version').fetchone()[0]==6
 
 
 def test_one_off_atomic_claim(tmp_path):

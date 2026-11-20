@@ -55,14 +55,17 @@ fields apply live. Any change asks live CLIs to reconfigure (the prompt and tool
   A message while a turn runs is steering, same as typing in the web chat.
 - A reply (the chat app's reply feature) to a message sent by `channel_send` goes to the session that sent it;
   everything else goes to the bound session.
-- Only turns started from the channel are sent back. Output: text items (plus thinking and tool lines when enabled) of
+- Only turns started from the channel are sent back. Without `stream`, finished text (plus the thinking and tool lines
+  before it) is sent as soon as a newer item follows it, so text between tool calls arrives mid-turn; the rest is sent
+  at the result. Output: text items (plus thinking and tool lines when enabled) of
   that turn, Markdown converted, split under the size limit. `<send-file path="/abs"/>` tags are removed and the files
   sent (images up to 10 MB as photos, otherwise documents, max 50 MB).
 - Permission requests, AskUserQuestion and ExitPlanMode on a relayed turn are sent with inline buttons; the web UI can
   answer too (the first answer wins, the channel message then shows the outcome). A text message while a question waits
   is a custom answer; while a plan waits it is "keep planning" feedback.
-- Commands: `/model [name]`, `/effort [level]` (no argument: buttons), `/compact`, `/stop`, `/help` (`/start`).
-  There is no `/new`. Other `/x` commands are sent to Claude unchanged.
+- Commands: `/new` (creates a session, origin `channel`, and binds it as `session_id`), `/model [name]`,
+  `/effort [level]` (no argument: buttons), `/compact`, `/stop`, `/help` (`/start`). Other `/x` commands are sent to
+  Claude unchanged.
 - The bound session gets the target's channel prompt appended to its system prompt (`{channel}` is replaced with the type label).
 - Assistant targets: no permissions/questions; `/compact` answers "Not supported"; `/model` lists Chat models and
   `/effort` Chat efforts (session overrides). Chat cannot steer, so a message that arrives while a reply runs is queued

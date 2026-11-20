@@ -319,19 +319,33 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
 
           <div class="group-title">Built-in tools</div>
           <div class="group">
-            {([['enabled', 'Built-in tools'], ['history', 'History'], ['collab', 'Collaboration'], ['channels', 'Channels']] as const).map(([k, label]) => {
-              const cur = a.builtin_mcp?.[k]
-              const g = form?.builtin_mcp?.[k]
-              return (
-                <div class="field" key={k}><span class="flabel">{label}</span>
-                  <Segmented value={cur === undefined ? 'inherit' : cur ? 'on' : 'off'} onChange={(x) => {
-                    const next = { ...(a.builtin_mcp || {}) }
-                    if (x === 'inherit') delete next[k]; else next[k] = x === 'on'
-                    set('builtin_mcp', next)
-                  }} options={[{ value: 'inherit', label: `Global (${g ? 'on' : 'off'})` }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} />
+            {(() => {
+              const tri = (k: 'enabled' | 'history' | 'collab' | 'channels' | 'wake', label: string) => {
+                const cur = a.builtin_mcp?.[k]
+                const g = form?.builtin_mcp?.[k]
+                return (
+                  <div class="field" key={k}><span class="flabel">{label}</span>
+                    <Segmented value={cur === undefined ? 'inherit' : cur ? 'on' : 'off'} onChange={(x) => {
+                      const next = { ...(a.builtin_mcp || {}) }
+                      if (x === 'inherit') delete next[k]; else next[k] = x === 'on'
+                      set('builtin_mcp', next)
+                    }} options={[{ value: 'inherit', label: `Global (${g ? 'on' : 'off'})` }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} />
+                  </div>
+                )
+              }
+              // The master switch gates the categories: when it is effectively off, they have no effect.
+              const master = a.builtin_mcp?.enabled ?? !!form?.builtin_mcp?.enabled
+              return <>
+                {tri('enabled', 'Built-in tools')}
+                <div class={`builtin-cats ${master ? '' : 'off'}`} aria-disabled={!master}>
+                  <span class="fhint">{master ? 'Categories' : 'Built-in tools are off for this agent, so these categories have no effect.'}</span>
+                  {tri('history', 'History')}
+                  {tri('collab', 'Collaboration')}
+                  {tri('channels', 'Channels')}
+                  {tri('wake', 'Wake-ups')}
                 </div>
-              )
-            })}
+              </>
+            })()}
             <div class="row">
               <span class="label">Available as a subagent<span class="hint">Other agents with collaboration on can hand tasks to this one.</span></span>
               <Switch on={!!a.as_subagent} onChange={(v) => set('as_subagent', v)} label="Available as a subagent" />

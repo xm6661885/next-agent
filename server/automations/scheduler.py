@@ -27,6 +27,7 @@ def compute_next_run(task, now=None):
 class Scheduler:
     def __init__(self, cfg, db):
         self.cfg, self.db, self.runner = cfg, db, Runner(cfg, db)
+        self.wakes = None  # the Automations service: fires wake tasks on the event loop
         self._stop = threading.Event(); self._thread = None
 
     def start(self):
@@ -54,8 +55,11 @@ class Scheduler:
                 if nxt is not None: self.db.update_task(task['id'], next_run_at=nxt)
                 continue
             if nxt <= now:
-                self.runner.run_task(task, trigger=task['schedule_type'])
-                fresh = self.db.get_task(task['id']); self.db.update_task(task['id'], next_run_at=compute_next_run(fresh, now + .001))
+                if task.get('action') == 'wake' and self.wakes.busy(task['id']):
+                    log.info('wake task %s skipped: previous run still running', task['id'])
+                else: self._run(task, task['schedule_type'])
+                fresh = self.db.get_task(task['id'])
+                self.db.update_task(task['id'], next_run_at=compute_next_run(fresh, now + .001) if fresh['enabled'] else None)
 
     def _tick_one_off(self, task, now):
         if not task.get('enabled') or task.get('one_off_state') != 'pending' or task.get('running_pid'): return
@@ -68,8 +72,12 @@ class Scheduler:
         claimed = self.db.claim_one_off(task['id'])
         if claimed: self._run_claimed_one_off(claimed, 'once_scheduled')
 
+    def _run(self, task, trigger, **kwargs):
+        if task.get('action') == 'wake': return self.wakes.fire_sync(task, trigger)
+        return self.runner.run_task(task, trigger=trigger, **kwargs)
+
     def _run_claimed_one_off(self, task, trigger):
-        try: return self.runner.run_task(task, trigger=trigger)
+        try: return self._run(task, trigger)
         except Exception:
             self.db.complete_one_off(task['id'], -1); raise
 
@@ -78,7 +86,7 @@ class Scheduler:
         return self._run_claimed_one_off(claimed, 'once_immediate') if claimed else None
 
     def run_now(self, task, extra_args=None, stdin_data=None):
-        return self.runner.run_task(task, trigger='manual', extra_args=extra_args, stdin_data=stdin_data)
+        return self._run(task, 'manual', extra_args=extra_args, stdin_data=stdin_data)
 
     def run_webhook(self, task, payload):
         return self.runner.run_task(task, trigger='webhook', stdin_data=payload)

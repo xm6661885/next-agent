@@ -11,15 +11,23 @@ enabled = false      # master switch
 history = true       # category switches (only matter when enabled)
 collab = true
 channels = true
+wake = true
+wake_guide = ""      # system prompt guidance for sessions with the wake tools; "" = DEFAULT_WAKE_GUIDE
+wake_header = ""     # header prepended to a woken session's prompt; "" = DEFAULT_WAKE_HEADER
 ```
+`GET /api/config` returns `builtin_mcp` with `wake_guide`/`wake_header` always present (`""` = built-in) plus
+`default_wake_guide` and `default_wake_header`. Header placeholders: `{title} {task_id} {run} {max_runs}` (`"/N"` or
+`""`) `{source_session_id}` (`none` if absent) `{now}` (local ISO, minutes); unknown placeholders stay literal.
 Per agent (`[[agents]]` and `[temp_agent]`), new `AgentSettings` fields:
-- `builtin_mcp: {enabled?, history?, collab?, channels?}`: each key that is present overrides the global value;
+- `builtin_mcp: {enabled?, history?, collab?, channels?, wake?}`: each key that is present overrides the global value;
   absent keys follow the global value. Default `{}`.
 - `as_subagent: bool = false`: whether collaboration tools may start tasks on this agent. More Agents agents use the existing
   `as_subagent` in `more_agents.toml`.
 
 Effective categories for a session = master && category, after the agent override. If none are on, no server is
-injected. `channels` is only on when the agent has an enabled channel not bound to this session. Sessions with `origin == "subagent"` never get `collab` (no nested delegation). Every `mcp__next__*` tool is
+injected. `channels` is only on when the agent has an enabled channel not bound to this session. Sessions with `origin == "subagent"` never get `collab` (no nested delegation). `wake` needs the Automations
+module and is available to every session (also `origin == "wake"`); when it is on, the wake guide is appended to
+the system prompt through a `core.prompts` provider. Every `mcp__next__*` tool is
 added to `allowed_tools`, so it never asks for permission. The in-process server instance is excluded from
 `options_key`; the effective category set stands in for it, so toggling a category restarts an idle CLI like any other
 option change.
@@ -33,13 +41,19 @@ Results are JSON text (`{"content":[{"type":"text","text": json}]}`). Errors ret
 ### history (same agent only)
 | Tool | Input | Result |
 |---|---|---|
-| `history_list` | `{limit?: 20, before?: <epoch>}` | `[{session_id, title, preview, updated_at, origin}]` of this agent, newest first, excluding the calling session |
+| `history_list` | `{limit?: 20, before?: <epoch>, after?: <epoch>, origin?}` | `[{session_id, title, preview, updated_at, origin}]` of this agent, newest first, excluding the calling session |
 | `history_search` | `{query, limit?: 20}` | `[{session_id, title, snippet, updated_at}]` (same search as `GET /api/agents/{id}/search`) |
-| `history_read` | `{session_id, offset?: 0, limit?: 40}` | `{title, total, items: [{role: "user"\|"assistant"\|"tool", text}]}` |
+| `history_read` | `{session_id, offset?: 0, limit?: 40 (max 500), detail?: "summary", since?: <epoch>, until?: <epoch>, max_chars?: 20000}` | `{title, total, offset, items}` |
 
-`history_read` flattens items: user and assistant `text` items keep their text (each cut to 4000 chars); a tool call
-becomes `"<tool name>: <one-line input summary>"`; thinking and other kinds are dropped. Reading a session of another
-agent is an error. For the temporary agent "same agent" means every `_temp` session.
+`history_read` flattens items, each with `ts`. `detail` picks how much comes back:
+- `brief`: user and assistant text only.
+- `summary` (default): plus each tool call as `{role: "tool", text: "<name>: <one-line input> -> <first 300 chars of result>"}`.
+- `full`: plus thinking (`role: "thinking"`) and each tool call as `{role: "tool", name, input, output?, is_error?, images?}`
+  with the complete input object and result text.
+
+`max_chars` caps each text and tool output (0 = no cap; the result itself is already capped at 200 KB when stored).
+`since`/`until` keep only items whose `ts` falls in the window; items without `ts` are kept. `total` counts items after
+filtering. Reading a session of another agent is an error. For the temporary agent "same agent" means every `_temp` session.
 
 ### collab (other agents as subagents)
 | Tool | Input | Result |
@@ -71,6 +85,19 @@ is the target session state. Tasks live in memory in the builtin module (the ses
 The message starts with `[<agent name> · <session title>]`. `chat_id` defaults to the chat that last wrote to the
 channel, else the first `allow_from` id, and must be one of those. A reply to these messages in the chat app is routed
 back to the calling session as a new turn. See `protocol-channels.md`.
+
+### wake (schedule new sessions of the caller's agent)
+Backed by Automations wake tasks (`protocol-automations.md`) through the service API `create_wake / list_wakes /
+cancel_wake`. A wake starts a NEW session (`origin = "wake"`, `parent` = source session) with header + prompt.
+| Tool | Input | Result |
+|---|---|---|
+| `wake_create` | `{title, prompt, at?: local ISO, in_minutes?, every_minutes?, cron?, max_runs?, until?: local ISO}` | `{id, title, next_run_at (ISO), kind: one_off\|recurring}` |
+| `wake_list` | `{}` | `[{id, title, kind, schedule, next_run_at, runs, source_session_id, prompt (first 200 chars)}]` enabled/pending only |
+| `wake_cancel` | `{id}` | `{ok}`; cancels a pending one-off or disables a recurring wake of the caller's agent |
+
+Rules: exactly one of `at`/`in_minutes` (one-off) or `every_minutes`/`cron` (recurring); `max_runs`/`until` only for
+recurring; minimum interval 5 minutes (cron: gap between the next two runs); at most 5 enabled recurring wakes per
+agent; prompt at least 80 characters.
 
 ## REST
 | Method | Path | Body | Result |

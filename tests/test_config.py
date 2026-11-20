@@ -185,3 +185,14 @@ def test_genui_widgets(logged,tmp_path):
     assert a['effective']['genui_widgets']['ask']=={'on':True,'prompt':'Mine'}
     assert a['effective']['genui_widgets']['chart']['prompt']==GENUI_WIDGETS['chart']
     assert logged.post('/api/agents/w/read').json()=={'ok':True,'read':[]}
+
+
+def test_wake_texts_form(logged,app):
+    from server.config import DEFAULT_WAKE_GUIDE, DEFAULT_WAKE_HEADER
+    form=logged.get('/api/config').json()
+    assert form['default_wake_guide']==DEFAULT_WAKE_GUIDE and form['default_wake_header']==DEFAULT_WAKE_HEADER
+    assert form['builtin_mcp']['wake'] is True and form['builtin_mcp']['wake_guide']==''
+    assert logged.patch('/api/config',json={'builtin_mcp':{'wake_header':'Woken {title}'}}).status_code==200
+    assert logged.get('/api/config').json()['builtin_mcp']['wake_header']=='Woken {title}'
+    assert logged.patch('/api/config',json={'builtin_mcp':{'wake_guide':True}}).status_code==422
+    assert logged.patch('/api/config',json={'builtin_mcp':{'wake':'yes'}}).status_code==422

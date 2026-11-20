@@ -67,6 +67,7 @@ async def session_socket(ws: WebSocket, sid, auth, manager, index, uploads):
                             runtime.session['title']=(msg.get('text') or attachments[0]['name'])[:60]
                             index.update(sid,title=runtime.session['title'])
                             manager.session_state(runtime)
+                            manager.auto_title(runtime,msg.get('text',''))
                         now=bool(msg.get('now')) and runtime.state=='running'
                         pending=runtime.emit(runtime.items.pending_user(msg.get('text',''),
                                      [{k:a[k] for k in ('id','name','mime','size','path','url','is_image')} for a in attachments],

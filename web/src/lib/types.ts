@@ -307,7 +307,11 @@ export interface ConfigForm {
   default_file_output_prompt: string
   default_genui_prompt: string
   default_genui_widgets: Record<string, string>
-  builtin_mcp: BuiltinSwitches
+  builtin_mcp: BuiltinSwitches & { wake_guide: string; wake_header: string }
+  default_wake_guide: string
+  default_wake_header: string
+  titles: { enabled: boolean; base_url: string; api_key: string; model: string; prompt: string }
+  default_title_prompt: string
 }
 
 export type Activity =
@@ -351,4 +355,4 @@ export interface MemoryListing {
   projects: { id: string; cwd: string | null; mtime: number; files: MemoryFile[] }[]
 }
 
-export interface BuiltinSwitches { enabled: boolean; history: boolean; collab: boolean; channels: boolean }
+export interface BuiltinSwitches { enabled: boolean; history: boolean; collab: boolean; channels: boolean; wake: boolean }

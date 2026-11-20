@@ -13,9 +13,11 @@ export interface Task {
   one_off_trigger: 'immediate' | 'scheduled' | null; one_off_state: OneOffState | null
   group_id: number | null; group_name: string | null; failure_ack_run_id: number | null
   last_exit_code: number | null; last_finished_run_id: number | null; failure_acked: boolean
+  action?: 'script' | 'wake'; wake?: WakeInfo | null; run_count?: number
 }
+export interface WakeInfo { agent_id: string; prompt: string; source_session_id: string | null; max_runs: number | null; until: number | null }
 export interface Group { id: number; name: string; task_count: number }
-export interface Run { id: number; task_id: number; started_at: number; finished_at: number | null; exit_code: number | null; trigger: string; log_path: string | null }
+export interface Run { id: number; task_id: number; started_at: number; finished_at: number | null; exit_code: number | null; trigger: string; log_path: string | null; session_id?: string | null }
 export interface LogChunk { text: string; offset: number; done: boolean; exit_code: number | null; finished_at: number | null }
 export interface AutoSettings {
   scripts_dir: string; python_bin: string; shell_bin: string; data_dir: string; poll_interval_sec: number
@@ -26,6 +28,7 @@ export interface TaskPayload {
   name?: string; description?: string; script?: string; create_script?: 'python' | 'shell'; args?: string[]
   task_kind?: 'recurring' | 'one_off'; schedule_type?: ScheduleType; schedule_value?: string | null; enabled?: boolean
   one_off_trigger?: 'immediate' | 'scheduled'; scheduled_at_local?: string
+  action?: 'script' | 'wake'; wake?: Partial<WakeInfo>
 }
 
 const P = '/api/automations'

@@ -14,7 +14,7 @@ from .prompts import Prompts
 from .relay import Relay
 
 log = logging.getLogger(__name__)
-HELP = ('Messages go to the bound session. Commands:\n/model [name] - show or switch the model\n'
+HELP = ('Messages go to the bound session. Commands:\n/new - start a new session and bind it\n/model [name] - show or switch the model\n'
         '/effort [level] - show or switch the reasoning effort\n/compact - compact the conversation\n'
         '/stop - stop the current turn\nReply to a message sent by another session to talk to that session.')
 MODULES = {'agent': 'agents', 'assistant': 'chat'}
@@ -251,6 +251,14 @@ class ChannelService:
             if name in ('start', 'help'):
                 label = 'Agent' if claude else 'Assistant'
                 return await self.notice(kind, chat, f'{label}: {self.target_name(kind.config) or "(none)"}\n\n{HELP}')
+            if name == 'new':
+                channel = kind.config
+                if not channel.target_id: return await self.notice(kind, chat, 'This channel is not bound to an agent or assistant yet.')
+                if claude: sid = self.bridge.create_claude(channel.target_id, '', origin='channel')
+                else: sid = self.bridge.create_chat(channel.target_id, '', origin='channel')
+                kind.config = channel.model_copy(update={'session_id': sid})   # route at once; the write below syncs too
+                self.update(channel.id, session_id=sid)
+                return await self.notice(kind, chat, 'Started a new session. New messages go there.')
             if name not in ('model', 'effort', 'compact', 'stop'):
                 # Anything else (skills, custom slash commands) goes to Claude as typed.
                 incoming.text = '/' + name + (' ' + arg if arg else '')

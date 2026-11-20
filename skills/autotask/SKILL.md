@@ -1,6 +1,6 @@
 ---
 name: autotask
-description: Create and manage scheduled tasks, fixed-interval tasks, one-off timed tasks, or long-running tasks started immediately in the background (Python/Shell) via the autotask CLI, and view task status and run logs. Use when the user mentions cron, scheduled execution (定时执行, 定时任务), running something daily/hourly (每天/每小时跑一次), running at a specific time (某时间点运行), running a script in the background (后台跑脚本), or registering a script as a scheduled task (把脚本注册成定时任务). For scheduled file sync/backup tasks (文件同步/备份), use filesync.
+description: Create and manage scheduled tasks, fixed-interval tasks, one-off timed tasks, or long-running tasks started immediately in the background (Python/Shell) via the autotask CLI, and view task status and run logs. Use when the user mentions cron, scheduled execution (定时执行, 定时任务), running something daily/hourly (每天/每小时跑一次), running at a specific time (某时间点运行), running a script in the background (后台跑脚本), or registering a script as a scheduled task (把脚本注册成定时任务). For scheduled file sync/backup tasks (文件同步/备份), use filesync. If the goal is for an agent (yourself) to think and act again later rather than to run a script (提醒自己稍后继续, 定时唤醒), use the built-in mcp__next__wake_create tool instead of writing a script.
 metadata:
   author: AutoTask
   version: 3.0.0

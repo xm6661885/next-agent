@@ -3,6 +3,7 @@
 `server/more_agents/` hosts `acp` (remote TCP ACP endpoints) and `codex` (local Codex app-server) behind a shared
 session coordinator. The module key is `more_agents`, config/raw-editor key is `more_agents`, config lives in
 `data/config/more_agents.toml`, and all module data lives in `data/more_agents/`. There are no legacy ACP routes or aliases.
+To connect your own agent, see `protocol-acp-agent.md` (wire protocol a remote ACP agent must implement).
 
 ## Configuration and discovery
 

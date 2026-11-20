@@ -117,7 +117,7 @@ async def test_tool_send_and_reply_routes_to_origin_session(app, tmp_path):
         assert kind.sent[-1]['plain'] == '[Claude · Research]\nReport ready'
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Thanks', reply_to=kind.sent[-1]['id']))
         assert service.relays[other].thread and app.state.index.sessions[other]['title'] == 'Research'
-        assert any(x['kind'] == 'user' and x['text'] == 'Thanks' for x in app.state.manager.get_or_create(other).items.items)
+        assert any(x['kind'] == 'user' and x['text'].endswith('Thanks') for x in app.state.manager.get_or_create(other).items.items)
     finally:
         await app.state.manager.shutdown()
 
@@ -176,3 +176,37 @@ async def test_assistant_target_queues_while_replying(app):
         assert kind.sent[-1]['plain'] == 'Not supported'
     finally:
         chat_runtime.ChatRuntime.reply = original
+
+
+async def test_text_between_tools_is_sent_mid_turn(app):
+    from claude_agent_sdk import ToolUseBlock
+    service, kind = setup(app)
+    try:
+        await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Go'))
+        sid = service.find('bot').session_id
+        runtime = app.state.manager.get_or_create(sid)
+        await until(lambda: FakeClaudeSDKClient.instances and FakeClaudeSDKClient.instances[-1].queries)
+        client = FakeClaudeSDKClient.instances[-1]
+        await until(lambda: any(x['kind'] == 'user' and not x['pending'] for x in runtime.items.items))
+        client.push(AssistantMessage(content=[TextBlock('Looking now')], model='opus'))
+        client.push(AssistantMessage(content=[ToolUseBlock(id='t1', name='Bash', input={'command': 'ls'})], model='opus'))
+        await until(lambda: any(m['plain'] == 'Looking now' for m in kind.sent))
+        client.push(AssistantMessage(content=[TextBlock('All done')], model='opus'))
+        client.push(result(sid, .01))
+        await until(lambda: sid not in service.relays)
+        assert [m['plain'] for m in kind.sent] == ['Looking now', 'All done']
+    finally:
+        await app.state.manager.shutdown()
+
+
+async def test_new_command_binds_a_new_session(app):
+    service, kind = setup(app)
+    try:
+        await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='hi'))
+        first = service.find('bot').session_id
+        await service.on_command(kind, Incoming(chat_id='42', user_id='42'), 'new', '')
+        second = service.find('bot').session_id
+        assert second and second != first and app.state.index.sessions[second]['origin'] == 'channel'
+        assert kind.config.session_id == second and 'new session' in kind.sent[-1]['plain']
+    finally:
+        await app.state.manager.shutdown()

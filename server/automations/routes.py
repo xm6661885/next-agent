@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from .config import AutomationsConfig
-from .tasks import CreateTask, EditTask, create_fields, edit_fields, list_scripts, view
+from .tasks import CreateTask, EditTask, edit_fields, list_scripts, view as plain_view
 from .scheduler import compute_next_run
 from .timezone import system_timezone_name
 
@@ -34,6 +34,8 @@ def router(core, manager):
     db, scheduler = manager.db, manager.scheduler
     r = APIRouter(prefix='/api/automations')
     private = APIRouter(dependencies=[Depends(core.require)])
+
+    def view(t): return plain_view(t, manager.wake_running)
 
     def task(ref):
         result = db.get_task(int(ref)) if str(ref).isdigit() else db.get_task_by_name(ref)
@@ -71,20 +73,15 @@ def router(core, manager):
 
     @private.post('/tasks', status_code=201)
     async def create(body:CreateTask):
-        if db.get_task_by_name(body.name.strip()): raise HTTPException(409, 'Task name already exists')
-        fields = checked(create_fields, manager.cfg, body)
-        tid = db.create_task(**fields)
-        fresh = db.get_task(tid)
-        db.update_task(tid, next_run_at=compute_next_run(fresh) if fresh['enabled'] else None)
-        if fresh['task_kind'] == 'one_off' and fresh['one_off_trigger'] == 'immediate':
-            await asyncio.to_thread(scheduler.run_one_off_now, fresh)
-        manager.emit()
+        if body.action == 'script' and db.get_task_by_name(body.name.strip()): raise HTTPException(409, 'Task name already exists')
+        try: tid = await manager.create(body)
+        except (ValueError, sqlite3.IntegrityError) as exc: raise HTTPException(422, str(exc)) from exc
         return task_view(tid)
 
     @private.patch('/tasks/{ref}')
     async def edit(ref:str, body:EditTask):
         current = task(ref)
-        fields = checked(edit_fields, manager.cfg, current, body)
+        fields = checked(edit_fields, manager.cfg, current, body, manager.agent_ids() if body.wake else ())
         db.update_task(current['id'], **fields)
         fresh = db.get_task(current['id'])
         if fields.keys() & {'schedule_type','schedule_value','scheduled_at'}:
@@ -97,13 +94,16 @@ def router(core, manager):
     @private.delete('/tasks/{ref}')
     async def delete(ref:str):
         current = task(ref)
-        if current['running_pid']: raise HTTPException(409, 'Task is running')
+        if current['running_pid'] or manager.busy(current['id']): raise HTTPException(409, 'Task is running')
         db.delete_task(current['id']); manager.emit()
         return {'ok':True}
 
     async def start(current, options):
         one_off = current['task_kind'] == 'one_off'
         if one_off and (options.force or options.extra_args): raise HTTPException(422, 'One-offs do not accept force or extra args')
+        if current['action'] == 'wake':
+            if manager.busy(current['id']): raise HTTPException(409, 'Task is running')
+            if options.extra_args: raise HTTPException(422, 'Wakes do not accept extra args')
         if current['running_pid'] and not options.force: raise HTTPException(409, 'Task is running')
         if one_off:
             if current['one_off_state'] in ('completed','failed','cancelled') and not db.requeue_one_off(current['id']):
@@ -135,7 +135,9 @@ def router(core, manager):
 
     @private.post('/tasks/{ref}/stop')
     async def stop(ref:str):
-        if not manager.runner.stop_task(task(ref)): raise HTTPException(409, 'Task is not running or signal failed')
+        current = task(ref)
+        stopped = await manager.stop_wake(current) if current['action'] == 'wake' else manager.runner.stop_task(current)
+        if not stopped: raise HTTPException(409, 'Task is not running or signal failed')
         manager.emit(); return {'ok':True}
 
     async def set_enabled(ref, enabled):
@@ -239,7 +241,7 @@ def router(core, manager):
         def error(status, message): return JSONResponse({'success':False,'error':message}, status_code=status)
         current = db.get_task_by_name(task_name)
         if not current: return error(404, 'task not found')
-        if current['schedule_type'] != 'webhook': return error(409, 'task is not webhook-triggered')
+        if current['schedule_type'] != 'webhook' or current['action'] != 'script': return error(409, 'task is not webhook-triggered')
         if not current['enabled']: return error(403, 'task is disabled')
         authorization = request.headers.get('authorization', '')
         bearer = authorization[7:] if authorization.lower().startswith('bearer ') else ''

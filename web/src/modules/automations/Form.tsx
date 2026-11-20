@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from 'preact/hooks'
 import { BackButton, Segmented, Sheet, Switch, TopBar, useScrolled } from '../../components/ui'
-import { IconClose, IconPlus, IconSearch } from '../../components/icons'
+import { IconSearch } from '../../components/icons'
 import { back, navigate } from '../../lib/router'
 import { toast, toastError } from '../../lib/store'
 import { autoApi, type Group, type ScheduleType, type Scripts, type Task, type TaskPayload } from './api'
 import { describeCron } from './format'
+import { WakeCreate } from './Wake'
+import { ArgEditor } from './args'
 
 type Kind = 'recurring' | 'one_off'
 const val = (e: Event) => (e.target as HTMLInputElement).value
@@ -26,6 +28,11 @@ function nameError(n: string): string {
 }
 
 export function TaskForm({ id }: { id?: string }) {
+  if (id === undefined && localStorage.getItem('auto-tab') === 'wake') return <WakeCreate />
+  return <ScriptForm id={id} />
+}
+
+function ScriptForm({ id }: { id?: string }) {
   const { scrolled, onScroll, ref } = useScrolled()
   const editing = id !== undefined
   const [loaded, setLoaded] = useState(!editing)
@@ -159,16 +166,7 @@ export function TaskForm({ id }: { id?: string }) {
             </div>
 
             <div class="group-title">Arguments</div>
-            <div class="group">
-              {args.map((a, i) => (
-                <div key={i} class="row">
-                  <input class="input mono" style={{ flex: 1 }} value={a} placeholder="argument" autocapitalize="off" spellcheck={false}
-                    onInput={(e) => setArgs(args.map((x, k) => (k === i ? val(e) : x)))} />
-                  <button class="icon-btn" aria-label="Remove argument" onClick={() => setArgs(args.filter((_, k) => k !== i))}><IconClose width={18} height={18} /></button>
-                </div>
-              ))}
-              <button class="row press" onClick={() => setArgs([...args, ''])}><span class="label"><IconPlus width={16} height={16} /> Add argument</span></button>
-            </div>
+            <ArgEditor args={args} setArgs={setArgs} />
 
             {!oneOff ? <>
               <div class="group-title">Schedule</div>

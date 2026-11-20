@@ -113,11 +113,11 @@ async def call(tools, name, args=None, error=False):
 
 @pytest.mark.parametrize('global_values,override,origin,expected', [
     ({'enabled': False}, {}, 'ui', ()),
-    ({'enabled': False}, {'enabled': True, 'history': False}, 'ui', ('collab',)),
+    ({'enabled': False}, {'enabled': True, 'history': False}, 'ui', ('collab', 'wake')),
     ({}, {'enabled': False}, 'ui', ()),
-    ({}, {'history': False, 'collab': False}, 'ui', ()),
-    ({}, {}, 'subagent', ('history',)),
-    ({}, {}, 'ui', ('history', 'collab')),
+    ({}, {'history': False, 'collab': False, 'wake': False}, 'ui', ()),
+    ({}, {}, 'subagent', ('history', 'wake')),
+    ({}, {}, 'ui', ('history', 'collab', 'wake')),
 ])
 async def test_effective_categories(builtin, global_values, override, origin, expected):
     b = builtin
@@ -141,7 +141,9 @@ async def test_options_injection_and_stable_fingerprint(builtin):
     first, second = options(), options()
     assert first.mcp_servers['next']['instance'] is not second.mcp_servers['next']['instance']
     assert options_key(first)==options_key(second)
-    assert first.allowed_tools==['Write', *b.module.allowed_tools(('history', 'collab'))]
+    assert first.allowed_tools==['Write', *b.module.allowed_tools(('history', 'collab', 'wake'))]
+    assert 'brand-new session' in b.module.prompt_for('agents', 'claude', b.session)
+    assert b.module.prompt_for in b.core.prompts and b.module.prompt_for('chat', 'claude', b.session)==''
     assert b.agent.allowed_tools==['Read'] and set(b.agent.mcp_servers)=={'external'}
     assert options_key(first)==options_key(options(session={**b.session, 'id': 'different'}))
     b.agent.builtin_mcp['collab'] = False
@@ -180,7 +182,8 @@ async def test_history_is_scoped_paged_and_flattened(builtin, monkeypatch, tmp_p
     transcript.write_text(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'A needle in history'}]}})+'\n')
     monkeypatch.setattr('server.history.transcript_path', lambda sid, cwd: transcript)
     b.bridge.transcripts[own['id']] = [dict(kind='user', text='U'*4100), dict(kind='thinking', text='Hidden'),
-        dict(kind='text', text='A'*4100), dict(kind='tool', name='Read', input={'path': 'a\nb'}), dict(kind='result')]
+        dict(kind='text', text='A'*4100), dict(kind='tool', name='Read', input={'path': 'a\nb'},
+             result={'content': 'line1\nline2'*3000, 'is_error': False, 'images': []}), dict(kind='result')]
     tools = tools_for(b)
     assert [s['session_id'] for s in await call(tools, 'history_list', {'limit': 1})]==[newer['id']]
     assert [s['session_id'] for s in await call(tools, 'history_list', {'before': epoch(newer['updated_at'])})]==[own['id']]
@@ -189,8 +192,15 @@ async def test_history_is_scoped_paged_and_flattened(builtin, monkeypatch, tmp_p
     assert hits[1]['snippet']=='A needle in history'
     result = await call(tools, 'history_read', {'session_id': own['id'], 'offset': 1, 'limit': 2})
     assert result['title']=='Old' and result['total']==3
-    assert result['items'][0]==dict(role='assistant', text='A'*4000)
-    assert result['items'][1]['role']=='tool' and '\n' not in result['items'][1]['text']
+    assert result['items'][0]['role']=='assistant' and result['items'][0]['text']=='A'*4100
+    assert result['items'][1]['role']=='tool' and '\n' not in result['items'][1]['text'] and '-> line1' in result['items'][1]['text']
+    brief = await call(tools, 'history_read', {'session_id': own['id'], 'detail': 'brief', 'max_chars': 10})
+    assert [i['role'] for i in brief['items']]==['user', 'assistant'] and brief['items'][0]['text'].startswith('U'*10+'... [truncated')
+    full = await call(tools, 'history_read', {'session_id': own['id'], 'detail': 'full', 'max_chars': 0})
+    assert [i['role'] for i in full['items']]==['user', 'thinking', 'assistant', 'tool']
+    assert full['items'][3]['input']=={'path': 'a\nb'} and full['items'][3]['output']=='line1\nline2'*3000
+    await call(tools, 'history_read', {'session_id': own['id'], 'detail': 'everything'}, error=True)
+    assert [s['session_id'] for s in await call(tools, 'history_list', {'after': epoch(own['updated_at'])})]==[newer['id']]
     await call(tools, 'history_read', {'session_id': foreign['id']}, error=True)
     await call(tools, 'history_list', {'limit': -1}, error=True)
     temp1 = index.create('_temp', 'Temp 1', cwd=str(tmp_path))
@@ -275,7 +285,7 @@ async def test_rest_auth_and_task_list(builtin):
 
 
 def test_builtin_config_and_agent_fields(logged, app):
-    defaults = dict(enabled=False, history=True, collab=True, channels=True)
+    defaults = dict(enabled=False, history=True, collab=True, channels=True, wake=True, wake_guide='', wake_header='')
     assert logged.get('/api/config').json()['builtin_mcp']==defaults
     assert logged.patch('/api/config', json={'builtin_mcp': {'enabled': True, 'history': False}}).status_code==200
     assert logged.get('/api/config').json()['builtin_mcp']=={**defaults, 'enabled': True, 'history': False}
@@ -312,3 +322,26 @@ def test_removed_schedules_switch_is_ignored(logged, app):
     from server.config import Agent
     assert Agent(id='x', name='X', cwd='/', builtin_mcp={'schedules': True, 'history': False}).builtin_mcp=={'history': False}
     assert 'schedules' not in logged.get('/api/config').json()['builtin_mcp']
+
+
+async def test_wake_tools_validation_and_lifecycle(builtin):
+    b = builtin
+    tools = tools_for(b)
+    prompt = 'Goal: check CI of PR 12 in /repo. State: pushed. Steps: run gh pr checks 12; if green tell the user, else notify.'
+    error = lambda **a: call(tools, 'wake_create', dict(title='CI', prompt=prompt, **a), error=True)
+    assert 'too short' in (await call(tools, 'wake_create', dict(title='CI', prompt='continue', in_minutes=5), error=True))['error']
+    assert 'exactly one' in (await error(in_minutes=5, every_minutes=10))['error']
+    assert 'exactly one' in (await error())['error']
+    assert 'minimum interval' in (await error(every_minutes=2))['error']
+    assert 'minimum interval' in (await error(cron='* * * * *'))['error']
+    once = await call(tools, 'wake_create', dict(title='CI', prompt=prompt, in_minutes=30))
+    assert once['kind']=='one_off' and once['next_run_at']
+    for _ in range(5): await call(tools, 'wake_create', dict(title='Poll', prompt=prompt, every_minutes=60, max_runs=3))
+    assert 'at most 5' in (await error(cron='0 9 * * *'))['error']
+    rows = await call(tools, 'wake_list')
+    assert len(rows)==6 and rows[0]['source_session_id']==b.session['id'] and rows[0]['runs']==0
+    task = b.core.modules['automations'].db.get_task(once['id'])
+    assert json.loads(task['wake'])['agent_id']=='claude' and task['description']=='CI'
+    await call(tools, 'wake_cancel', dict(id=once['id']))
+    assert len(await call(tools, 'wake_list'))==5
+    assert 'not found' in (await call(tools, 'wake_cancel', dict(id=999), error=True))['error']

@@ -7,6 +7,7 @@ import { navigate } from '../../lib/router'
 import { automationsVersion, toastError } from '../../lib/store'
 import { autoApi, type Group, type Task } from './api'
 import { describeSchedule, relWhen, taskOutcome } from './format'
+import { WakeCard, isWake, useAgentNames, wakeDone } from './Wake'
 import { GroupPicker, MenuSheet, OutcomeBadge, attempt, deleteTask, runTask, Empty } from './ui'
 
 type Kind = 'recurring' | 'one_off'
@@ -17,6 +18,9 @@ export function Automations() {
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [groups, setGroups] = useState<Group[]>([])
   const [failures, setFailures] = useState<Task[]>([])
+  const [tab, setTabS] = useState<'script' | 'wake'>(lsGet('auto-tab', 'script') as 'script' | 'wake')
+  const [doneOpen, setDoneOpen] = useState(false)
+  const { name: agentName } = useAgentNames()
   const [kind, setKind] = useState<Kind>(lsGet('auto-kind', 'recurring') as Kind)
   const [filter, setFilter] = useState(lsGet('auto-group', 'all'))
   const [menu, setMenu] = useState<Task | null>(null)
@@ -42,11 +46,15 @@ export function Automations() {
     return () => clearInterval(id)
   }, [])
 
+  const setTab = (v: 'script' | 'wake') => { setTabS(v); localStorage.setItem('auto-tab', v) }
   const setK = (k: Kind) => { setKind(k); localStorage.setItem('auto-kind', k) }
   const setF = (f: string) => { setFilter(f); localStorage.setItem('auto-group', f) }
 
   const all = tasks || []
-  const ofKind = all.filter((t) => t.task_kind === kind)
+  const wakes = all.filter(isWake)
+  const activeWakes = wakes.filter((t) => !wakeDone(t))
+  const doneWakes = wakes.filter(wakeDone)
+  const ofKind = all.filter((t) => !isWake(t) && t.task_kind === kind)
   const countFor = (f: string) => ofKind.filter((t) => f === 'all' || (f === 'none' ? t.group_id === null : String(t.group_id) === f)).length
   const effective = filter !== 'all' && filter !== 'none' && !groups.some((g) => String(g.id) === filter) ? 'all' : filter
   const list = ofKind.filter((t) => effective === 'all' || (effective === 'none' ? t.group_id === null : String(t.group_id) === effective))
@@ -57,7 +65,7 @@ export function Automations() {
   const menuItems = (t: Task) => [
     { label: t.running ? 'Run again (force)' : t.task_kind === 'one_off' ? (t.one_off_state === 'pending' ? 'Start now' : 'Run again') : 'Run now', onClick: () => (t.running ? attempt(() => autoApi.run(t.id, { force: true }), 'Started') : runTask(t)) },
     { label: t.enabled ? 'Disable' : 'Enable', hidden: t.task_kind === 'one_off', onClick: () => toggle(t) },
-    { label: 'Move to group', onClick: () => setMoving(t) },
+    { label: 'Move to group', hidden: isWake(t), onClick: () => setMoving(t) },
     { label: 'Delete', danger: true, onClick: async () => { await deleteTask(t) } },
   ]
 
@@ -66,7 +74,7 @@ export function Automations() {
       <TopBar scrolled={scrolled}
         right={<div class="topbar-actions">
           <button class="icon-btn" aria-label="Run history" onClick={() => navigate({ name: 'automation-runs' })}><IconHistory /></button>
-          <button class="icon-btn" aria-label="New task" onClick={() => navigate({ name: 'automation-new' })}><IconPlus /></button>
+          <button class="icon-btn" aria-label={tab === 'wake' ? 'New wake' : 'New task'} onClick={() => navigate({ name: 'automation-new' })}><IconPlus /></button>
         </div>}>
         {scrolled && <span class="fade-in">Automations</span>}
       </TopBar>
@@ -85,8 +93,29 @@ export function Automations() {
             </button>
           )}
 
-          <div class="kind-switch rise" style={{ '--i': 2 }}>
-            <Segmented value={kind} onChange={setK} options={[{ value: 'recurring', label: 'Recurring' }, { value: 'one_off', label: 'One-off' }]} />
+          <div class="kind-switch auto-top-switch rise" style={{ '--i': 2 }}>
+            <Segmented value={tab} onChange={setTab} options={[{ value: 'script', label: 'Scripts' }, { value: 'wake', label: 'Wakes' }]} />
+          </div>
+
+          {tab === 'wake' ? <>
+            {tasks === null && <div class="auto-list">{[0, 1].map((i) => <div key={i} class="skeleton" style={{ height: '88px', borderRadius: '18px' }} />)}</div>}
+            {tasks !== null && wakes.length === 0 && <Empty title="No wakes">Tap + to schedule one, or let an agent create it.</Empty>}
+            <div class="auto-list">
+              {activeWakes.map((t, i) => <WakeCard key={t.id} t={t} i={i} agentName={agentName(t.wake?.agent_id || '')} onMenu={() => setMenu(t)} onToggle={() => toggle(t)} />)}
+            </div>
+            {doneWakes.length > 0 && <>
+              <button class="chip dashed" style={{ margin: '14px 0 8px' }} onClick={() => setDoneOpen(!doneOpen)}>{doneOpen ? 'Hide' : 'Show'} completed ({doneWakes.length})</button>
+              {doneOpen && <div class="auto-list">
+                {doneWakes.map((t, i) => <WakeCard key={t.id} t={t} i={i} agentName={agentName(t.wake?.agent_id || '')} onMenu={() => setMenu(t)} onToggle={() => toggle(t)} />)}
+              </div>}
+            </>}
+          </> : <>
+          <div class="sub-tabs rise" role="tablist" aria-label="Task kind" style={{ '--i': 2 }}>
+            {([['recurring', 'Recurring'], ['one_off', 'One-off']] as const).map(([v, label]) => (
+              <button key={v} role="tab" aria-selected={kind === v} class={kind === v ? 'on' : ''} onClick={() => setK(v)}>
+                {label}<span class="sub-tabs-count">{all.filter((t) => !isWake(t) && t.task_kind === v).length}</span>
+              </button>
+            ))}
           </div>
 
           {(groups.length > 0 || hasUngrouped) && (
@@ -112,6 +141,7 @@ export function Automations() {
           <div class="auto-list">
             {list.map((t, i) => <TaskCard key={t.id} t={t} i={i} onMenu={() => setMenu(t)} onToggle={() => toggle(t)} />)}
           </div>
+          </>}
         </div>
       </div>
 

@@ -6,6 +6,7 @@ from datetime import datetime
 from claude_agent_sdk import create_sdk_mcp_server, tool
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from ..config import DEFAULT_WAKE_GUIDE
 
 
 class Input(BaseModel):
@@ -43,6 +44,7 @@ class Builtin:
         self.core = core
         self.pending = set()
         self.collab = Collab(self)
+        core.prompts.append(self.prompt_for)
 
     @property
     def agents(self):
@@ -52,26 +54,36 @@ class Builtin:
         switches = {**self.agents.settings(), **agent.builtin_mcp}
         if not switches.get('enabled', False): return ()
         channels = self.core.modules.get('channels')
-        return tuple(name for name in ('history', 'collab', 'channels') if switches.get(name, True)
+        return tuple(name for name in ('history', 'collab', 'channels', 'wake') if switches.get(name, True)
                      and (name!='collab' or session.get('origin')!='subagent')
-                     and (name!='channels' or channels is not None and bool(channels.tool_channels(agent.id, session['id']))))
+                     and (name!='channels' or channels is not None and bool(channels.tool_channels(agent.id, session['id'])))
+                     and (name!='wake' or 'automations' in self.core.modules))
+
+    def prompt_for(self, module, aid, session):
+        """core.prompts provider: the wake-up guidance for sessions that have the wake tools."""
+        agent = next((a for a in self.agents.agents() if a.id==aid), None) if module=='agents' else None
+        if agent is None or 'wake' not in self.categories_for(agent, session): return ''
+        return self.agents.settings().get('wake_guide') or DEFAULT_WAKE_GUIDE
 
     @staticmethod
     def allowed_tools(categories):
         names = {'history': ('history_list', 'history_search', 'history_read'),
                  'collab': ('agents_list', 'task_create', 'task_status', 'task_send', 'task_stop', 'task_list'),
-                 'channels': ('channels_list', 'channel_send')}
+                 'channels': ('channels_list', 'channel_send'),
+                 'wake': ('wake_create', 'wake_list', 'wake_cancel')}
         return ['mcp__next__'+name for category in categories for name in names[category]]
 
     def servers_for(self, agent, session):
         from .history_tools import history_tools
         from .channel_tools import channel_tools
+        from .wake_tools import wake_tools
         categories = self.categories_for(agent, session)
         if not categories: return {}
         caller = dict(module='agents', agent_id=agent.id, session_id=session['id'])
         factories = {'history': lambda c: history_tools(self, c),
                      'collab': self.collab.tools,
-                     'channels': lambda c: channel_tools(self, c)}
+                     'channels': lambda c: channel_tools(self, c),
+                     'wake': lambda c: wake_tools(self, c)}
         tools = [tool for category in categories for tool in factories[category](caller)]
         return {'next': create_sdk_mcp_server('next', tools=tools)}
 

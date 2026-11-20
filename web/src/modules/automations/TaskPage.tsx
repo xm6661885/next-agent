@@ -8,11 +8,20 @@ import { automationsVersion, toastError } from '../../lib/store'
 import { ApiError } from '../../lib/api'
 import { autoApi, webhookUrl, type AutoSettings, type Group, type Run, type Task } from './api'
 import { TRIGGER_LABEL, describeSchedule, fmtDateTime, fmtSpan, relWhen, runOutcome, splitArgs, taskOutcome } from './format'
+import { WakePage } from './Wake'
+import { ArgList } from './args'
 import { GroupPicker, MenuSheet, OutcomeBadge, attempt, copy, deleteTask } from './ui'
 
 const PAGE = 20
 
 export function TaskPage({ id }: { id: string }) {
+  const [action, setAction] = useState<string | null>(null)
+  useEffect(() => { setAction(null); autoApi.task(id).then((t) => setAction(t.action || 'script')).catch(() => setAction('script')) }, [id])
+  if (action === null) return <div class="page"><div class="page-scroll"><div class="container"><div class="skeleton" style={{ height: '160px', borderRadius: '20px', marginTop: '80px' }} /></div></div></div>
+  return action === 'wake' ? <WakePage id={id} /> : <ScriptTaskPage id={id} />
+}
+
+function ScriptTaskPage({ id }: { id: string }) {
   const { scrolled, onScroll, ref } = useScrolled()
   const [t, setT] = useState<Task | null>(null)
   const [missing, setMissing] = useState(false)
@@ -99,9 +108,7 @@ export function TaskPage({ id }: { id: string }) {
             <div class="group-title">Details</div>
             <div class="group">
               <div class="row"><span class="label">Script<span class="hint mono-label">{t.script}</span></span></div>
-              {t.args_list.length > 0 && (
-                <div class="row"><span class="label">Arguments<span class="hint auto-chips">{t.args_list.map((a, i) => <span key={i} class="chip">{a}</span>)}</span></span></div>
-              )}
+              {t.args_list.length > 0 && <div class="row arg-row"><span class="label">Arguments<ArgList args={t.args_list} /></span></div>}
               <div class="row"><span class="label">Schedule<span class="hint">{describeSchedule(t)}{t.schedule_type === 'cron' && t.schedule_value ? ` (${t.schedule_value})` : ''}</span></span></div>
               {!oneOff && !!t.enabled && t.next_run_at && <div class="row"><span class="label">Next run<span class="hint">{fmtDateTime(t.next_run_at)} · {relWhen(t.next_run_at)}</span></span></div>}
               {oneOff && t.one_off_state && <div class="row"><span class="label">State<span class="hint">{t.one_off_state}</span></span></div>}
@@ -183,3 +190,4 @@ function Webhook({ t, s }: { t: Task; s: AutoSettings | null }) {
     </>
   )
 }
+

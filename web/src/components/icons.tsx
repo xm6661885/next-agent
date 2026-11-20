@@ -106,6 +106,8 @@ export const IconAutomation = (p: P) =>
   I(<><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M12 7.5V12l3 1.8" /></>, p)
 export const IconHistory = (p: P) =>
   I(<><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></>, p)
+export const IconAlarm = (p: P) =>
+  I(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2" /><path d="M5 3 2 6" /><path d="m22 6-3-3" /></>, p)
 export const IconEye = (p: P) =>
   I(<><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></>, p)
 export const IconEyeOff = (p: P) =>

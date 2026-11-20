@@ -6,6 +6,7 @@ import { ClaudeCliSettings } from '../agents/settings/ClaudeCli'
 import { DefaultsSettings } from '../agents/settings/Defaults'
 import { ModelsSettings } from '../agents/settings/Models'
 import { BuiltinMcpSettings } from '../agents/settings/BuiltinMcp'
+import { AgentTitlesSettings } from '../agents/settings/Titles'
 import { ChannelsSettings } from '../channels/Settings'
 import { GroupchatDefaults } from '../groupchat/Defaults'
 import { MoreAgentsSettings } from '../more-agents/Settings'
@@ -30,14 +31,15 @@ export const SECTIONS: Section[] = [
   { key: 'claude-cli', module: 'agents', title: 'Claude Code CLI', hint: 'CLI path, API, concurrency. Shared with Workflow', icon: IconTerminal, Component: ClaudeCliSettings },
   { key: 'agent-defaults', module: 'agents', title: 'Agent defaults', hint: 'Model, permissions, prompts, sleep', icon: IconAgents, Component: DefaultsSettings },
   { key: 'agent-models', module: 'agents', title: 'Models and pricing', hint: 'Custom model IDs and token prices', icon: IconCode, Component: ModelsSettings },
+  { key: 'agent-titles', module: 'agents', title: 'Titles', hint: 'Generate session titles with a model', icon: IconPencilLine, Component: AgentTitlesSettings },
   { key: 'builtin-mcp', module: 'agents', title: 'Built-in tools', hint: 'Conversation history, agent collaboration', icon: IconBolt, Component: BuiltinMcpSettings },
   { key: 'more-agents', module: 'agents', title: 'More Agents', hint: 'External agents: ACP endpoints and Codex', icon: IconGlobe, Component: MoreAgentsSettings },
   { key: 'channels', module: 'channels', title: 'Channels', hint: 'Telegram bots that talk to an agent or assistant', icon: IconChannel, Component: ChannelsSettings },
-  { key: 'groupchat', module: 'groupchat', title: 'Group chat', hint: 'Default group prompt, hop and round limits', icon: IconUsers, Component: GroupchatDefaults },
   { key: 'automations', module: 'automations', title: 'Tasks and webhooks', hint: 'Scripts directory, interpreters, webhook secret', icon: IconAutomation, Component: AutomationsSettings },
   { key: 'workflow', module: 'workflow', title: 'Workflow', hint: 'Run history, plugins, environment, API keys', icon: IconLayers, Component: WorkflowSettings },
   { key: 'asr', module: 'apps', title: 'Speech to text', hint: 'Transcription API, model, language, chunking', icon: IconMic, Component: AsrSettings },
   { key: 'imagegen', module: 'apps', title: 'Image generation', hint: 'Image API, models, reference mode, timeout', icon: IconImage, Component: ImagegenSettings },
+  { key: 'groupchat', module: 'apps', title: 'Group chat', hint: 'Default group prompt, hop and round limits', icon: IconUsers, Component: GroupchatDefaults },
   { key: 'general', module: 'general', title: 'Account and API', hint: 'External API key, sign out', icon: IconLock, Component: GeneralSettings },
   { key: 'raw', module: 'general', title: 'Config files', hint: 'Edit the TOML files directly', icon: IconSettings, Component: RawFiles },
 ]

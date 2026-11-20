@@ -33,7 +33,12 @@ type Task = {
   last_exit_code: number|null;     // Newest finished run by run ID
   last_finished_run_id: number|null;
   failure_acked: boolean;
+  run_count: number;               // All runs of the task
+  action: 'script'|'wake';
+  wake: Wake|null;                 // Decoded; null for scripts
 }
+type Wake = { agent_id: string; prompt: string; source_session_id: string|null; max_runs: number|null; until: number|null };
+type Run = { id; task_id; started_at; finished_at; exit_code; trigger; log_path: string|null; session_id: string|null };
 ```
 
 `{ref}` accepts a numeric task ID or an exact task name; all-digit references are IDs, as in the CLI.
@@ -97,6 +102,24 @@ For one-offs set `task_kind:"one_off"`. `one_off_trigger` defaults `immediate`; 
 aware ISO is converted to it. Scheduled times must be in the future. One-offs always start as enabled/pending with
 `once` schedule and null schedule value. Immediate API create claims/launches immediately; CLI create/add `--run-once`
 only queues for the next scheduler tick.
+
+### Wake tasks
+
+`action:"wake"` tasks start a NEW Claude session of `wake.agent_id` instead of a script. Create with
+`{"action":"wake","description":"<title>","wake":{agent_id, prompt, source_session_id?, max_runs?, until?}, ...schedule}`:
+script/args/create_script are ignored, `script` is stored as `''`, and `name` is optional (generated as
+`wake-<slug>` with `-2`, `-3`... on clash). The agent must exist and the prompt be nonblank (422). Schedules are the
+same as scripts (one-off, or recurring `manual`/`interval`/`cron`) except `webhook` (422). PATCH accepts `wake` as a
+partial object merged into the stored one, plus the usual description/schedule fields.
+
+Firing (scheduler, `/run`, `/start`, `/run-again`) creates a run (`log_path` null), calls
+`bridge.start_claude(agent_id, header + "\n\n" + prompt, title=description, origin="wake", parent=source_session_id)`,
+stores `runs.session_id` and finishes the run when the turn ends (exit 0, or 1 on error/stop). `running` is true
+while a run is open (tracked in memory, not `running_pid`); a due recurring wake that is still running is skipped,
+and `/run` returns 409. After each fire a recurring wake is disabled (`enabled=0`, `next_run_at=null`) once
+`run_count >= max_runs` or `until` has passed; scheduled fires after `until` only disable it. `/stop` interrupts the
+open run's session. Wakes are excluded from webhooks and refused by the `autotask` CLI run/edit commands (listed as
+`[wake] <title>`). The header template is `builtin_mcp.wake_header` (see `builtin-mcp.md`).
 
 ### Edit payload
 
