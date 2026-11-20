@@ -188,7 +188,7 @@ class MoreAgentsManager:
             timeout = self.config.data.server.idle_timeout_min*60
             if timeout:
                 for runtime in list(self.runtimes.values()):
-                    if runtime.state=='idle' and not runtime.queued and time.monotonic()-runtime.last_activity>timeout:
+                    if runtime.state=='idle' and not runtime.keepalive and not runtime.queued and time.monotonic()-runtime.last_activity>timeout:
                         try: await runtime.submit('sleep')
                         except HTTPException: pass
 

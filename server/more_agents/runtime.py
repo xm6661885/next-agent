@@ -10,6 +10,8 @@ from .items import Items
 from .store import page
 from .kinds.base import TurnEnded, TurnError
 
+RETRY_MAX = 30  # seconds; cap for keepalive reconnect backoff
+
 class SessionRuntime:
     def __init__(self, manager, sid):
         self.manager, self.sid = manager, sid
@@ -27,6 +29,7 @@ class SessionRuntime:
         self.last_activity = time.monotonic()
         self.flush_handle = self.warm_future = self.last_future = None
         self.steered = []
+        self.retry_at, self.retry_delay = None, 1
         self.items = Items(manager.store.load_items(sid), self.item_event)
         recovered = False
         for item in self.items.items:
@@ -34,6 +37,9 @@ class SessionRuntime:
             if item.get('pending'): item.update(pending=False, queued=False, cancelled=True); recovered = True
         if recovered: manager.store.save_items(sid, self.items.items)
         self.adapter = manager.kind(self.session['kind']).adapter(self)
+
+    @property
+    def keepalive(self): return self.manager.kind(self.session['kind']).capabilities.get('keepalive', False)
 
     def emit(self, event):
         self.seq += 1
@@ -212,6 +218,7 @@ class SessionRuntime:
                 if not found[1].done(): found[1].set_result(dict(session_id=self.sid, text='', stop_reason='cancelled', is_error=False, error=None))
             elif typ == 'sleep':
                 if self.active or self.queued: raise HTTPException(409, 'Session is running')
+                self.retry_at = None
                 await self.disconnect()
             elif typ in ('prepare', 'connect', 'reconnect'):
                 if typ == 'reconnect':
@@ -254,6 +261,18 @@ class SessionRuntime:
                     if self.active: self.finish('disconnected', str(self.adapter.closed.result()))
                     else: self.items.notice('warn', str(self.adapter.closed.result()))
                     await self.disconnect()
+                    if self.keepalive: self.retry_at, self.retry_delay = time.monotonic()+1, 1
+                if self.retry_at is not None and (self.adapter.connected or self.active or self.queued): self.retry_at = None
+                if self.retry_at is not None and time.monotonic() >= self.retry_at and not (incoming and incoming.done()):
+                    try: await self.connect()
+                    except Exception:
+                        if self.state == 'connecting': await self.disconnect()
+                        self.retry_delay = min(self.retry_delay*2, RETRY_MAX)
+                        self.retry_at = time.monotonic()+self.retry_delay
+                    else:
+                        self.retry_at = None
+                        self.items.notice('info', 'Reconnected')
+                    continue
                 if not self.active and self.queued and self.commands.empty() and not (incoming and incoming.done()):
                     await self._start()
                     continue
@@ -261,7 +280,8 @@ class SessionRuntime:
                 waiting = {incoming}
                 if self.turn: waiting.add(self.turn)
                 if self.adapter.closed: waiting.add(self.adapter.closed)
-                done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+                timeout = max(0, self.retry_at-time.monotonic()) if self.retry_at is not None else None
+                done, _ = await asyncio.wait(waiting, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
                 if incoming in done:
                     command = incoming.result()
                     incoming = None

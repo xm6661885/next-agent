@@ -148,7 +148,7 @@ Any JSON-RPC error response makes next-agent log a warn notice ("Remote session 
 `session/new` with a fresh `remote_id`, keeping local history but losing remote context. Use an error response, for
 example `-32602`, when you do not know the id. Notifications you send while handling `session/load` (history replay)
 are discarded, so replay is optional and harmless. Without `loadSession`, every reconnect creates a new remote session.
-Reconnects happen after the idle timeout, a manual sleep, a dropped connection or a server restart.
+Reconnects happen after a manual sleep, a dropped connection or a server restart. ACP connections are not closed by the idle timeout.
 
 ### 3.4 `session/prompt`
 
@@ -264,9 +264,9 @@ next-agent has no question request. Use text messages or permission options for 
 |---|---|
 | Session created, or UI WebSocket attached | Background `prepare`: connect, `initialize`, `session/new` or `session/load`. No prompt is sent. Failure adds an error notice and the session stays offline. |
 | User sends a message | Connect if needed, apply model/effort overrides, send `session/prompt`. Messages sent during a turn queue locally and run afterwards, one prompt at a time. |
-| Idle timeout (`[server] idle_timeout_min`, default 10, 0 disables) | next-agent closes the TCP connection. The next message reconnects with `session/load`. |
+| Idle | The TCP connection stays open; the idle timeout does not apply to ACP. |
 | Manual sleep / "fresh" connect | Closes and reopens; 409 if the session is running. |
-| Socket closed by agent mid turn | Turn ends with stop reason `disconnected`, pending permissions are cancelled, the session goes offline. No automatic retry. |
+| Socket closed by agent mid turn | Turn ends with stop reason `disconnected`, pending permissions are cancelled, the session goes offline. next-agent then reconnects in the background (`session/load`), retrying with backoff 1s doubling to a 30s cap, indefinitely, until it succeeds or the session is slept. The interrupted turn is not replayed. |
 | Browser WebSocket closes | Nothing happens to the agent. Work continues and the transcript is stored. |
 | Server restart | Connections drop. Persisted messages are never re-sent. |
 

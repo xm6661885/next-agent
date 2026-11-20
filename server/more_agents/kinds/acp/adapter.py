@@ -101,7 +101,7 @@ class AcpAdapter:
         self.closed = None
 
 class AcpKind:
-    capabilities = dict(images=True, steer=False, modes=True, local_cwd=False)
+    capabilities = dict(images=True, steer=False, modes=True, local_cwd=False, keepalive=True)
     def __init__(self, manager): self.manager = manager
     def adapter(self, runtime): return AcpAdapter(runtime)
     async def models(self, agent): return []

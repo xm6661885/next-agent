@@ -547,9 +547,33 @@ async def test_offline_config_connect_and_idle_reaper(acp, monkeypatch):
     await original(.02)
     assert runtime.state=='idle'
     m.config.data.server.idle_timeout_min = 10
-    await until(lambda: runtime.state=='offline')
+    await original(.05)
+    assert runtime.state=='idle'  # ACP connections are kept alive
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_keepalive_reconnects_with_backoff(acp, monkeypatch):
+    import server.more_agents.runtime as module
+    m = acp.manager
+    sid = m.create_session('phone')['id']
+    runtime = m.runtime(sid)
+    await m.prepare(sid)
+    assert runtime.state=='idle'
+    port = acp.peer.port
+    acp.peer.server.close()
+    for writer in list(acp.peer.writers): writer.close()
+    await acp.peer.server.wait_closed()
+    await until(lambda: runtime.state=='offline')
+    await until(lambda: runtime.retry_delay>=2)
+    assert runtime.retry_at is not None and runtime.retry_delay<=module.RETRY_MAX
+    acp.peer.server = await asyncio.start_server(acp.peer.handle, '127.0.0.1', port)
+    runtime.retry_at = time.monotonic()
+    async with asyncio.timeout(5):
+        while runtime.state!='idle': await asyncio.sleep(.02)
+    assert runtime.retry_at is None
+    await m.sleep(sid)
+    assert runtime.state=='offline' and runtime.retry_at is None
 
 
 async def test_malformed_peer_response_fails_pending_request(acp):

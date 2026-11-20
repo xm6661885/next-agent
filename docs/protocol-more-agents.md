@@ -8,7 +8,7 @@ To connect your own agent, see `protocol-acp-agent.md` (wire protocol a remote A
 ## Configuration and discovery
 
 `MoreAgentsConfig` is `{groups:[], server:{idle_timeout_min:10}, agents:[AcpAgent|CodexAgent]}`; the agent union is
-discriminated by required `kind`. Idle timeout applies to both kinds; zero disables it. Common fields:
+discriminated by required `kind`. Idle timeout applies to Codex only (ACP connections are kept alive and auto-reconnect, capped at 30s backoff); zero disables it. Common fields:
 `id, kind, name, avatar='crab:blue', description='', group='', order=0, as_subagent=false, created_at, cwd`.
 IDs match `^[a-z0-9-]{1,40}$`; omitted IDs on creation are derived from the name. `id` and `kind` are immutable.
 
@@ -41,7 +41,7 @@ directory (400 otherwise). New sessions created by bridge/subagent callers requi
 
 Creation and every authenticated WS attachment enqueue `prepare` immediately. Connection runs in the background; a failed
 preload adds an error notice and returns to offline. Opening the page never starts a model turn. Closing its WS never stops
-work. Idle reaping disconnects sessions after the configured timeout. Codex unsubscribes each thread, then closes/reaps the
+work. Idle reaping disconnects Codex sessions after the configured timeout. Codex unsubscribes each thread, then closes/reaps the
 agent's process when its last connected session disconnects. Process exit cancels prompts, emits notices, marks all connected
 sessions offline and completes active turns with `disconnected`.
 
