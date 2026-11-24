@@ -8,14 +8,18 @@ from ..messaging.kinds import KINDS
 EDITABLE = {'name', 'type', 'enabled', 'target_kind', 'target_id', 'session_id', 'allow_from', 'stream', 'show_thinking', 'show_tools', 'settings'}
 
 
+TARGET_KEY = {'agent': 'agents', 'more_agent': 'more_agents', 'assistant': 'assistants'}
+TARGET_ERR = {'agent': 'Unknown agent', 'more_agent': 'Unknown more agent', 'assistant': 'Unknown assistant'}
+
+
 def router(core, service):
     api = APIRouter(prefix='/api/channels', dependencies=[Depends(core.require)])
 
     def check(channel):
         if channel.type not in KINDS: raise HTTPException(422, f'Unknown channel type {channel.type}')
-        targets = service.targets()['agents' if channel.target_kind == 'agent' else 'assistants']
+        targets = service.targets()[TARGET_KEY[channel.target_kind]]
         if channel.target_id and channel.target_id not in {t['id'] for t in targets}:
-            raise HTTPException(422, 'Unknown agent' if channel.target_kind == 'agent' else 'Unknown assistant')
+            raise HTTPException(422, TARGET_ERR[channel.target_kind])
         if channel.session_id and not service.session(channel, channel.session_id):
             raise HTTPException(422, 'Session does not belong to the target')
 
@@ -72,12 +76,12 @@ def router(core, service):
         return {'ok': True}
 
     @api.get('/target/{kind}/{tid}')
-    async def target(kind: Literal['agent', 'assistant'], tid: str):
+    async def target(kind: Literal['agent', 'more_agent', 'assistant'], tid: str):
         return {'channels': [service.view(c) for c in service.channels() if c.target_kind == kind and c.target_id == tid],
                 'prompt': service.prompt(kind, tid), 'default_prompt': DEFAULT_PROMPT}
 
     @api.put('/target/{kind}/{tid}/prompt')
-    async def prompt(kind: Literal['agent', 'assistant'], tid: str, request: Request):
+    async def prompt(kind: Literal['agent', 'more_agent', 'assistant'], tid: str, request: Request):
         data = await request.json()
         if not isinstance(data.get('prompt'), str): raise HTTPException(422, 'prompt must be a string')
         prompts = {**service.config.data.prompts, f'{kind}:{tid}': data['prompt'].strip()}

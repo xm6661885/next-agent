@@ -20,7 +20,8 @@ An ACP agent is one `[[agents]]` entry in `data/config/more_agents.toml` with `k
 | `id` | derived from name | `^[a-z0-9-]{1,40}$`. Immutable. |
 | `avatar`, `description`, `group`, `order` | see protocol-more-agents.md | UI only. |
 | `reachable` | `false` | When true, other agents can message it through the built-in collab tools (`agent_message` needs an explicit `cwd` for a new session). |
-| `builtin_tools` | `false` | Give its sessions the collab tools over HTTP MCP (needs `mcpCapabilities.http`). |
+| `builtin_mcp` | `{}` | Per-agent overrides (`enabled, history, collab, channels, wake`) for built-in tools over HTTP MCP (needs `mcpCapabilities.http`). |
+| `mcp_servers` | `{}` | Custom MCP servers (`{name: {command, args?, env?}}` or `{name: {type:"http"|"sse", url, headers?}}`) sent in `session/new` and `session/load` `mcpServers`. |
 | `timestamp` | `false` | Prefix every prompt with `[system] <local date time>`. |
 
 ```toml
@@ -126,9 +127,10 @@ Result:
 
 ### 3.2 `session/new`
 
-Params: `{"cwd":"<remote path>","mcpServers":[]}`. `cwd` is the session's fixed working directory (the agent's `cwd`
-unless the UI, workflow or sub-agent caller chose another; next-agent does not validate it). `mcpServers` is always
-empty.
+Params: `{"cwd":"<remote path>","mcpServers":[...]}`. `cwd` is the session's fixed working directory (the agent's `cwd`
+unless the UI, workflow or sub-agent caller chose another; next-agent does not validate it). `mcpServers` contains any
+custom `mcp_servers` configured on the agent (stdio `{name, command, args, env}`, or `http`/`sse` `{type, name, url, headers}`
+when advertised in `agentCapabilities.mcpCapabilities`) plus the built-in `next` HTTP MCP server when enabled.
 
 Result (all but `sessionId` optional):
 ```json

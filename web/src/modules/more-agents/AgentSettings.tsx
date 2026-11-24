@@ -1,20 +1,23 @@
 // Create or edit a More Agent: identity, endpoint (ACP) or command (Codex), defaults, subagent permission.
 
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { api } from '../../lib/api'
 import { moreAgentsVersion, toast, toastError } from '../../lib/store'
 import { back, navigate } from '../../lib/router'
 import { CRAB_COLORS, Crab, Spark } from '../../components/crab'
-import { BackButton, SecretInput, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
+import { BackButton, SecretInput, Segmented, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
 import { IconBolt, IconTrash } from '../../components/icons'
 import { moreAgentsApi, type MoreAgent, type AcpAgent, type AcpStdioAgent, type CodexAgent, type ConfigOption, type Model } from './api'
 import { MoreAgentAvatar } from './chat/Chat'
 import { ModelPicker } from '../../components/ModelPicker'
 import { EffortSlider } from '../../components/EffortSlider'
 import { DirPicker } from '../../components/DirPicker'
+import { ChannelsBlock } from '../channels/ChannelsBlock'
+import type { ConfigForm } from '../../lib/types'
 
-const BLANK_ACP: Partial<AcpAgent> = { kind: 'acp', name: '', avatar: 'crab:blue', description: '', group: '', host: '', port: 8788, token: '', cwd: '/', config_defaults: {}, reachable: false, timestamp: false, builtin_tools: false }
+const BLANK_ACP: Partial<AcpAgent> = { kind: 'acp', name: '', avatar: 'crab:blue', description: '', group: '', host: '', port: 8788, token: '', cwd: '/', config_defaults: {}, mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false, builtin_tools: false }
 const BLANK_CODEX: Partial<CodexAgent> = { kind: 'codex', name: '', avatar: 'crab:blue', description: '', group: '', command: 'codex', args: [], env: {}, cwd: '~', model: '', effort: '', mode: 'full-access', instructions: '', reachable: false, timestamp: false, builtin_tools: false }
-const BLANK_ACP_STDIO: Partial<AcpStdioAgent> = { kind: 'acp_stdio', name: '', avatar: 'crab:blue', description: '', group: '', command: '', args: [], env: {}, cwd: '~', config_defaults: {}, reachable: false, timestamp: false, builtin_tools: false }
+const BLANK_ACP_STDIO: Partial<AcpStdioAgent> = { kind: 'acp_stdio', name: '', avatar: 'crab:blue', description: '', group: '', command: '', args: [], env: {}, cwd: '~', config_defaults: {}, mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false, builtin_tools: false }
 
 export function MoreAgentSettings({ agentId }: { agentId?: string }) {
   const isNew = !agentId
@@ -27,11 +30,24 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
   const [tested, setTested] = useState<{ ok: boolean; error?: string; config_options?: ConfigOption[]; info?: AcpAgent['info']; models?: Model[] } | null>(null)
   const [models, setModels] = useState<Model[]>([])
   const [dirPicker, setDirPicker] = useState(false)
+  const [form, setForm] = useState<ConfigForm | null>(null)
+  const [mcpJson, setMcpJson] = useState('{}')
+  const [mcpErr, setMcpErr] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => { api.config().then(setForm).catch(() => {}) }, [])
 
   useEffect(() => {
     if (!isNew) {
-      moreAgentsApi.agent(agentId!).then((x) => { setA(x); setOrig(JSON.stringify(x)); if (x.kind === 'codex') loadModels(agentId!) }).catch(toastError)
+      moreAgentsApi.agent(agentId!).then((x) => {
+        setA(x)
+        setOrig(JSON.stringify(x))
+        if (x.kind === 'acp' || x.kind === 'acp_stdio') {
+          setMcpJson(JSON.stringify(x.mcp_servers || {}, null, 2))
+          setMcpErr('')
+        }
+        if (x.kind === 'codex') loadModels(agentId!)
+      }).catch(toastError)
     } else {
       // Read ?kind= query param and initialize
       const query = new URLSearchParams(window.location.search)
@@ -39,6 +55,8 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
       if (kind === 'codex') setA({ ...BLANK_CODEX })
       else if (kind === 'acp_stdio') setA({ ...BLANK_ACP_STDIO })
       else setA({ ...BLANK_ACP })
+      setMcpJson('{}')
+      setMcpErr('')
     }
     moreAgentsApi.groups().then((g) => setGroups(g.groups)).catch(() => {})
   }, [agentId])
@@ -54,7 +72,21 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
     </div>
   )
   const set = (k: string, v: any) => setA({ ...a, [k]: v })
-  const dirty = isNew || JSON.stringify(a) !== orig
+  const onMcpInput = (v: string) => {
+    setMcpJson(v)
+    try {
+      const parsed = v.trim() ? JSON.parse(v) : {}
+      if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null) throw new Error('Must be a JSON object')
+      setMcpErr('')
+    } catch (e: any) {
+      setMcpErr(e.message)
+    }
+  }
+  const isAcpKind = a.kind === 'acp' || a.kind === 'acp_stdio'
+  const mcpDirty = isAcpKind && (() => {
+    try { return JSON.stringify(JSON.parse(mcpJson.trim() || '{}')) !== JSON.stringify((JSON.parse(orig || '{}') as any).mcp_servers || {}) } catch { return true }
+  })()
+  const dirty = isNew || JSON.stringify(a) !== orig || mcpDirty
 
   const save = async () => {
     if (!a.name?.trim()) return toast('Give the agent a name', 'error')
@@ -65,7 +97,9 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
       const stdio = a as Partial<AcpStdioAgent>
       if (!stdio.command?.trim()) return toast('Command is required', 'error')
     }
-    const body: Partial<MoreAgent> = { ...a }
+    if (isAcpKind && mcpErr) return toast('Fix the MCP servers JSON first', 'error')
+    const body: any = { ...a }
+    if (isAcpKind) body.mcp_servers = mcpJson.trim() ? JSON.parse(mcpJson) : {}
     delete body.status; delete body.info
     setSaving(true)
     try {
@@ -73,7 +107,10 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
       moreAgentsVersion.value++
       toast(isNew ? 'Agent added' : 'Saved')
       if (isNew) navigate({ name: 'more-agent', agentId: saved.id }, { replace: true })
-      else { setA(saved); setOrig(JSON.stringify(saved)) }
+      else {
+        setA(saved); setOrig(JSON.stringify(saved))
+        if (saved.kind === 'acp' || saved.kind === 'acp_stdio') setMcpJson(JSON.stringify(saved.mcp_servers || {}, null, 2))
+      }
     } catch (e) { toastError(e) } finally { setSaving(false) }
   }
   const test = async () => {
@@ -335,21 +372,81 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
             </>
           )}
 
-          <div class="group-title">Collaboration</div>
-          <div class="group">
-            <div class="row">
-              <span class="label">Reachable by other agents<span class="hint">Agents with Collaboration on can message this one with agent_message.</span></span>
-              <Switch on={!!a.reachable} onChange={(v) => set('reachable', v)} label="Reachable by other agents" />
-            </div>
-            <div class="row">
-              <span class="label">Collaboration tools<span class="hint">Give this agent agents_list and agent_message over an HTTP MCP server, so it can message other agents. Needs built-in tools and Collaboration on in Settings. ACP agents must support HTTP MCP.</span></span>
-              <Switch on={!!a.builtin_tools} onChange={(v) => set('builtin_tools', v)} label="Collaboration tools" />
-            </div>
-            <div class="row">
-              <span class="label">Add date and time<span class="hint">Prefix every message the agent gets with [system] and the current date and time.</span></span>
-              <Switch on={!!a.timestamp} onChange={(v) => set('timestamp', v)} label="Add date and time" />
-            </div>
-          </div>
+          {acpLike ? (
+            <>
+              <div class="group-title">Built-in tools</div>
+              <div class="group">
+                {(() => {
+                  const bm = acpLike.builtin_mcp || {}
+                  const tri = (k: 'enabled' | 'history' | 'collab' | 'channels' | 'wake', label: string) => {
+                    const cur = bm[k]
+                    const g = form?.builtin_mcp?.[k]
+                    return (
+                      <div class="field" key={k}><span class="flabel">{label}</span>
+                        <Segmented value={cur === undefined ? 'inherit' : cur ? 'on' : 'off'} onChange={(x) => {
+                          const next = { ...bm }
+                          if (x === 'inherit') delete next[k]; else next[k] = x === 'on'
+                          set('builtin_mcp', next)
+                        }} options={[{ value: 'inherit', label: `Global (${g ? 'on' : 'off'})` }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }]} />
+                      </div>
+                    )
+                  }
+                  const master = bm.enabled ?? !!form?.builtin_mcp?.enabled
+                  return <>
+                    {tri('enabled', 'Built-in tools')}
+                    <div class={`builtin-cats ${master ? '' : 'off'}`} aria-disabled={!master}>
+                      <span class="fhint">{master ? 'Categories (delivered over HTTP MCP; the ACP agent must support mcpCapabilities.http).' : 'Built-in tools are off for this agent, so these categories have no effect.'}</span>
+                      {tri('history', 'History')}
+                      {tri('collab', 'Collaboration')}
+                      {tri('channels', 'Channels')}
+                      {tri('wake', 'Wake-ups')}
+                    </div>
+                  </>
+                })()}
+                <div class="row">
+                  <span class="label">Reachable by other agents<span class="hint">Agents with Collaboration on can message this one with agent_message.</span></span>
+                  <Switch on={!!a.reachable} onChange={(v) => set('reachable', v)} label="Reachable by other agents" />
+                </div>
+                <div class="row">
+                  <span class="label">Add date and time<span class="hint">Prefix every message the agent gets with [system] and the current date and time.</span></span>
+                  <Switch on={!!a.timestamp} onChange={(v) => set('timestamp', v)} label="Add date and time" />
+                </div>
+              </div>
+
+              {!isNew && <ChannelsBlock kind="more_agent" targetId={agentId!} />}
+
+              <div class="group-title">MCP servers</div>
+              <div class="group">
+                <label class="field"><span class="flabel">Custom MCP servers (JSON)</span>
+                  <textarea class="textarea mono" rows={6} value={mcpJson} spellcheck={false}
+                    placeholder={'{\n  "fs": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] },\n  "docs": { "type": "http", "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ..." } }\n}'}
+                    onInput={(e) => onMcpInput((e.target as HTMLTextAreaElement).value)} />
+                  {mcpErr
+                    ? <span class="fhint" style={{ color: 'var(--danger)' }}>{mcpErr}</span>
+                    : <span class="fhint">Passed to ACP session/new and session/load. Supports stdio (command, args, env) and http/sse (type, url, headers; requires matching mcpCapabilities). Applied on next connect.</span>}
+                </label>
+              </div>
+            </>
+          ) : (
+            <>
+              <div class="group-title">Collaboration</div>
+              <div class="group">
+                <div class="row">
+                  <span class="label">Reachable by other agents<span class="hint">Agents with Collaboration on can message this one with agent_message.</span></span>
+                  <Switch on={!!a.reachable} onChange={(v) => set('reachable', v)} label="Reachable by other agents" />
+                </div>
+                <div class="row">
+                  <span class="label">Collaboration tools<span class="hint">Give this agent agents_list and agent_message over an HTTP MCP server, so it can message other agents. Needs built-in tools and Collaboration on in Settings.</span></span>
+                  <Switch on={!!a.builtin_tools} onChange={(v) => set('builtin_tools', v)} label="Collaboration tools" />
+                </div>
+                <div class="row">
+                  <span class="label">Add date and time<span class="hint">Prefix every message the agent gets with [system] and the current date and time.</span></span>
+                  <Switch on={!!a.timestamp} onChange={(v) => set('timestamp', v)} label="Add date and time" />
+                </div>
+              </div>
+              {!isNew && <ChannelsBlock kind="more_agent" targetId={agentId!} />}
+            </>
+          )}
 
           {!isNew && <button class="btn danger block" style={{ marginTop: '28px' }} onClick={remove}><IconTrash width={18} height={18} /> Delete agent</button>}
         </div>

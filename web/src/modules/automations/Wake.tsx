@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { BackButton, Segmented, Switch, TopBar, useScrolled } from '../../components/ui'
 import { IconAlarm } from '../../components/icons'
-import { ApiError, api } from '../../lib/api'
+import { ApiError, api, request } from '../../lib/api'
 import { back, navigate } from '../../lib/router'
 import { automationsVersion, toast, toastError } from '../../lib/store'
 import type { Agent } from '../../lib/types'
-import { autoApi, type Run, type Task, type TaskPayload } from './api'
+import { autoApi, type Run, type Task, type TaskPayload, type WakeInfo } from './api'
 import { describeCron, describeInterval, fmtDateTime, relWhen, runOutcome, taskOutcome } from './format'
 import { MenuSheet, OutcomeBadge, attempt, deleteTask } from './ui'
 import { IconMore } from '../../components/icons'
@@ -27,10 +27,26 @@ export function wakeWhen(t: Task): string {
   return 'Manual'
 }
 
-export function useAgentNames(): { agents: Agent[]; name: (id: string) => string } {
+interface MoreAgentRef { id: string; name: string; kind: string }
+
+function sessionRoute(w: Pick<WakeInfo, 'module' | 'agent_id'>, sessionId: string) {
+  return w.module === 'more_agents'
+    ? ({ name: 'more-agent-chat', agentId: w.agent_id, sessionId } as const)
+    : ({ name: 'chat', agentId: w.agent_id, sessionId } as const)
+}
+
+export function useAgentNames(): { agents: Agent[]; moreAgents: MoreAgentRef[]; name: (id: string, module?: string) => string } {
   const [agents, setAgents] = useState<Agent[]>([])
-  useEffect(() => { api.agents().then(setAgents).catch(() => {}) }, [])
-  return { agents, name: (id) => agents.find((a) => a.id === id)?.name || id }
+  const [moreAgents, setMoreAgents] = useState<MoreAgentRef[]>([])
+  useEffect(() => {
+    api.agents().then(setAgents).catch(() => {})
+    request<MoreAgentRef[]>('GET', '/api/more-agents/agents').then(setMoreAgents).catch(() => {})
+  }, [])
+  return {
+    agents,
+    moreAgents,
+    name: (id, module) => (module === 'more_agents' ? moreAgents.find((a) => a.id === id)?.name : agents.find((a) => a.id === id)?.name) || id,
+  }
 }
 
 export function WakeCard({ t, i, agentName, onMenu, onToggle }: { t: Task; i: number; agentName: string; onMenu: () => void; onToggle: () => void }) {
@@ -57,7 +73,7 @@ export function WakeCard({ t, i, agentName, onMenu, onToggle }: { t: Task; i: nu
         {w && <span class="auto-sep">{agentName}</span>}
         {runs && <span class="auto-sep">{runs}</span>}
         {w?.source_session_id && (
-          <a class="auto-sep" href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate({ name: 'chat', agentId: w.agent_id, sessionId: w.source_session_id! }) }}>Source session</a>
+          <a class="auto-sep" href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); navigate(sessionRoute(w, w.source_session_id!)) }}>Source session</a>
         )}
         {!oneOff && (
           <span class="auto-switch" onClick={(e) => e.stopPropagation()}>
@@ -83,19 +99,27 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
   const [cron, setCron] = useState(task?.schedule_type === 'cron' ? task.schedule_value || '' : '0 9 * * *')
   const [maxRuns, setMaxRuns] = useState(w?.max_runs ? String(w.max_runs) : '')
   const [until, setUntil] = useState(w?.until ? localInput(new Date(w.until * 1000)) : '')
-  const [agentId, setAgentId] = useState(w?.agent_id || '')
+  const [target, setTarget] = useState(w?.agent_id ? `${w.module || 'agents'}:${w.agent_id}` : '')
   const [prompt, setPrompt] = useState(w?.prompt || '')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const { agents } = useAgentNames()
-  useEffect(() => { if (!agentId && agents.length) setAgentId(agents[0].id) }, [agents])
+  const { agents, moreAgents } = useAgentNames()
+  useEffect(() => {
+    if (!target) {
+      if (agents.length) setTarget(`agents:${agents[0].id}`)
+      else if (moreAgents.length) setTarget(`more_agents:${moreAgents[0].id}`)
+    }
+  }, [agents, moreAgents])
   const editing = !!task
   const oneOff = kind === 'one_off'
 
   const submit = async () => {
     setError('')
     if (!title.trim()) return setError('Title is required')
-    if (!agentId) return setError('Pick an agent')
+    if (!target) return setError('Pick an agent')
+    const sep = target.indexOf(':')
+    const module = (sep > 0 ? target.slice(0, sep) : 'agents') as 'agents' | 'more_agents'
+    const agentId = sep > 0 ? target.slice(sep + 1) : target
     if (!prompt.trim()) return setError('Prompt is required')
     if (oneOff && !at) return setError('Pick a date and time')
     if (!oneOff && sched === 'cron' && cron.trim().split(/\s+/).length !== 5) return setError('Cron needs five fields: minute hour day month weekday')
@@ -103,7 +127,7 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
     const mr = maxRuns.trim() ? Math.floor(Number(maxRuns)) : null
     if (mr !== null && !(mr > 0)) return setError('Max runs must be a positive number')
     const un = !oneOff && until ? Math.floor(new Date(until).getTime() / 1000) : null
-    const wake = { agent_id: agentId, prompt, max_runs: oneOff ? null : mr, until: un }
+    const wake = { module, agent_id: agentId, prompt, max_runs: oneOff ? null : mr, until: un }
     const body: TaskPayload = { description: title.trim(), wake }
     if (oneOff) { body.one_off_trigger = 'scheduled'; body.scheduled_at_local = at } else {
       body.schedule_type = sched
@@ -116,6 +140,8 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setSaving(false) }
   }
 
+  const allTargets = new Set([...agents.map((a) => `agents:${a.id}`), ...moreAgents.map((a) => `more_agents:${a.id}`)])
+
   return (
     <>
       <div class="group">
@@ -123,9 +149,10 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
           <input class="input" value={title} maxLength={200} placeholder="Check the deploy" onInput={(e) => setTitle(val(e))} />
         </label>
         <label class="field"><span class="flabel">Agent</span>
-          <select class="select" value={agentId} onChange={(e) => setAgentId(val(e))}>
-            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            {agentId && !agents.some((a) => a.id === agentId) && <option value={agentId}>{agentId}</option>}
+          <select class="select" value={target} onChange={(e) => setTarget(val(e))}>
+            {agents.length > 0 && <optgroup label="Claude Agents">{agents.map((a) => <option key={`agents:${a.id}`} value={`agents:${a.id}`}>{a.name}</option>)}</optgroup>}
+            {moreAgents.length > 0 && <optgroup label="More Agents">{moreAgents.map((a) => <option key={`more_agents:${a.id}`} value={`more_agents:${a.id}`}>{a.name}</option>)}</optgroup>}
+            {target && !allTargets.has(target) && <option value={target}>{target}</option>}
           </select>
           <span class="fhint">A new session of this agent is started on every wake.</span>
         </label>
@@ -214,7 +241,7 @@ export function WakePage({ id }: { id: string }) {
   const oneOff = t?.task_kind === 'one_off'
   const run = async () => { if (t && await attempt(() => (oneOff && t.one_off_state === 'pending' ? autoApi.start(t.id) : oneOff ? autoApi.runAgain(t.id) : autoApi.run(t.id)), 'Started')) setT(null) }
   const open = (r: Run) => {
-    if (r.session_id && t?.wake) navigate({ name: 'chat', agentId: t.wake.agent_id, sessionId: r.session_id })
+    if (r.session_id && t?.wake) navigate(sessionRoute(t.wake, r.session_id))
   }
   return (
     <div class="page">
@@ -231,7 +258,7 @@ export function WakePage({ id }: { id: string }) {
                 <div class="auto-meta">
                   <OutcomeBadge o={taskOutcome(t)} />
                   <span>{wakeWhen(t)}</span>
-                  <span class="auto-sep">{name(t.wake?.agent_id || '')}</span>
+                  <span class="auto-sep">{name(t.wake?.agent_id || '', t.wake?.module)}</span>
                   {t.wake?.max_runs ? <span class="auto-sep">Runs {t.run_count ?? runs.length}/{t.wake.max_runs}</span> : null}
                 </div>
               </div>
@@ -240,7 +267,7 @@ export function WakePage({ id }: { id: string }) {
             <div class="auto-actions rise" style={{ '--i': 1 }}>
               <button class="btn primary" onClick={run}>Run now</button>
               {oneOff && t.one_off_state === 'pending' && <button class="btn" onClick={() => attempt(() => autoApi.cancel(t.id), 'Cancelled')}>Cancel</button>}
-              {t.wake?.source_session_id && <button class="btn" onClick={() => navigate({ name: 'chat', agentId: t.wake!.agent_id, sessionId: t.wake!.source_session_id! })}>Source session</button>}
+              {t.wake?.source_session_id && <button class="btn" onClick={() => navigate(sessionRoute(t.wake!, t.wake!.source_session_id!))}>Source session</button>}
             </div>
             {t.next_run_at && t.enabled && !wakeDone(t) && <p class="fhint" style={{ padding: '0 4px' }}>Next wake {fmtDateTime(t.next_run_at)} ({relWhen(t.next_run_at)})</p>}
 

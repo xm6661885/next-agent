@@ -18,7 +18,7 @@ class Relay:
     def __init__(self, service, kind, chat_id, sid, module='agents', thread=False):
         self.service, self.kind, self.chat_id, self.sid, self.module = service, kind, chat_id, sid, module
         self.thread = thread   # replies of a tool-started thread: map sent messages back to this session
-        self.runtime = service.bridge.runtime(sid) if module == 'agents' else service.bridge.chat_runtime(sid)
+        self.runtime = service.bridge.live(module, sid)
         self.queue = asyncio.Queue(maxsize=10000)
         self.runtime.subscribers.add(self.queue)
         self.waiting = set()      # our user item ids not yet answered by a result
@@ -38,7 +38,7 @@ class Relay:
     def done(self): return self.task.done()
 
     def pending_items(self):
-        items = list(self.runtime.items.items if self.module == 'agents' else self.runtime.items)
+        items = list(self.runtime.items if self.module == 'chat' else self.runtime.items.items)
         start = next((i for i, x in enumerate(items) if x['id'] == self.cursor), None)
         return [] if start is None else items[start:]
 
@@ -55,6 +55,9 @@ class Relay:
             if self.module == 'agents':
                 for request in [p.request for p in self.runtime.permissions.pending.values()]:
                     await self.permission(request)
+            elif self.module == 'more_agents':
+                for request, _ in list(self.runtime.permissions.values()):
+                    await self.permission(request)
             last_edit = last_typing = 0.0
             dirty = False
             while True:
@@ -66,7 +69,7 @@ class Relay:
                         await self.flush_result(event['item'])
                         if not self.waiting: return
                     elif typ == 'permission': await self.permission(event['request'])
-                    elif typ == 'permission_resolved': await self.resolved(event['id'], event['decision'])
+                    elif typ == 'permission_resolved': await self.resolved(event['id'], event['decision'] if 'decision' in event else event.get('option_id'))
                     elif typ == 'state' and event['state'] == 'offline':
                         await self.flush_result(None)
                         return
@@ -75,7 +78,7 @@ class Relay:
                     if typ in ('item', 'delta', 'patch'): dirty = True
                     if typ == 'item' and not self.kind.config.stream: await self.flush_done()
                 now = time.monotonic()
-                if self.runtime.state in ('running', 'queued', 'starting') and not self.kind.config.stream and now - last_typing > TYPING_INTERVAL:
+                if self.runtime.state in ('running', 'queued', 'starting', 'connecting') and not self.kind.config.stream and now - last_typing > TYPING_INTERVAL:
                     last_typing = now
                     await self.kind.typing(self.chat_id)
                 if self.kind.config.stream and dirty and now - last_edit > EDIT_INTERVAL:

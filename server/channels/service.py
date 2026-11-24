@@ -17,7 +17,10 @@ log = logging.getLogger(__name__)
 HELP = ('Messages go to the bound session. Commands:\n/new - start a new session and bind it\n/model [name] - show or switch the model\n'
         '/effort [level] - show or switch the reasoning effort\n/compact - compact the conversation\n'
         '/stop - stop the current turn\nReply to a message sent by another session to talk to that session.')
-MODULES = {'agent': 'agents', 'assistant': 'chat'}
+MODULES = {'agent': 'agents', 'more_agent': 'more_agents', 'assistant': 'chat'}
+KIND_BY_MODULE = {v: k for k, v in MODULES.items()}
+TARGET_KEY = {'agent': 'agents', 'more_agent': 'more_agents', 'assistant': 'assistants'}
+KIND_LABEL = {'agent': 'Agent', 'more_agent': 'More Agent', 'assistant': 'Assistant'}
 MAP_LIMIT = 500
 OUTBOX_ITEM = 2000    # chars kept per message other sessions sent to a chat
 OUTBOX_KEEP = 20      # messages kept per channel until the bound session sees them
@@ -117,7 +120,7 @@ class ChannelService:
         """The session view if `sid` exists and belongs to the channel's target, else None."""
         try: session = self.bridge.view(MODULES[channel.target_kind], sid)
         except Exception: return None
-        owner = session.get('agent_id') if channel.target_kind == 'agent' else session.get('assistant_id')
+        owner = session.get('assistant_id') if channel.target_kind == 'assistant' else session.get('agent_id')
         return session if owner == channel.target_id else None
 
     def prompt(self, kind, tid):
@@ -125,15 +128,16 @@ class ChannelService:
 
     def prompt_for(self, module, tid, session):
         """core.prompts provider: injected into the system prompt of a session bound to a channel."""
-        kind = 'agent' if module == 'agents' else 'assistant'
+        kind = KIND_BY_MODULE.get(module)
+        if not kind: return ''
         bound = [c for c in self.channels() if c.enabled and c.target_kind == kind and c.target_id == tid and c.session_id == session['id']]
         if not bound: return ''
         label = KINDS[bound[0].type].label if bound[0].type in KINDS else bound[0].type
         return (self.prompt(kind, tid) or DEFAULT_PROMPT).replace('{channel}', label)
 
-    def tool_channels(self, aid, sid):
-        """Channels a Claude session may message with the built-in tool: bound to its agent, not to itself."""
-        return [c for c in self.channels() if c.enabled and c.target_kind == 'agent' and c.target_id == aid and c.session_id != sid]
+    def tool_channels(self, aid, sid, target_kind='agent'):
+        """Channels an agent session may message with the built-in tool: bound to its agent, not to itself."""
+        return [c for c in self.channels() if c.enabled and c.target_kind == target_kind and c.target_id == aid and c.session_id != sid]
 
     # Persistence of chat state: last chat per channel and message -> session map for reply routing
     def save_state(self):
@@ -152,7 +156,8 @@ class ChannelService:
         if caller['session_id'] == channel.session_id: return
         box = self.state.setdefault(channel.id, {}).setdefault('outbox', [])
         body = text if len(text) <= OUTBOX_ITEM else text[:OUTBOX_ITEM] + f'... [truncated {len(text) - OUTBOX_ITEM} chars]'
-        box.append(dict(ts=datetime.now().astimezone().strftime('%Y-%m-%d %H:%M'), agent=self.agent_name(caller['agent_id']),
+        caller_kind = KIND_BY_MODULE.get(caller.get('module', 'agents'), 'agent')
+        box.append(dict(ts=datetime.now().astimezone().strftime('%Y-%m-%d %H:%M'), agent=self.entity_name(caller_kind, caller['agent_id']),
                         title=title, session_id=caller['session_id'], chat=chat, text=body, files=[Path(f).name for f in files]))
         dropped = max(0, len(box) - OUTBOX_KEEP)
         if dropped:
@@ -206,14 +211,18 @@ class ChannelService:
         await kind.send_text(chat_id, html.escape(text), text)
 
     # Inbound
+    def _create_session(self, channel):
+        if channel.target_kind == 'agent': return self.bridge.create_claude(channel.target_id, '', origin='channel')
+        if channel.target_kind == 'more_agent': return self.bridge.create_more(channel.target_id, '', origin='channel')
+        return self.bridge.create_chat(channel.target_id, '', origin='channel')
+
     def bound_session(self, kind):
         """The session this channel talks to; creates and binds one when missing."""
         channel = kind.config
         if not channel.target_id: raise ValueError('This channel is not bound to an agent or assistant yet.')
         session = self.session(channel, channel.session_id) if channel.session_id else None
         if session: return session['id']
-        if channel.target_kind == 'agent': sid = self.bridge.create_claude(channel.target_id, '', origin='channel')
-        else: sid = self.bridge.create_chat(channel.target_id, '', origin='channel')
+        sid = self._create_session(channel)
         self.update(channel.id, session_id=sid)
         return sid
 
@@ -236,7 +245,7 @@ class ChannelService:
         self.note_chat(kind, incoming.chat_id)
         try:
             sid, thread = self.target(kind, incoming)
-            claude = kind.config.target_kind == 'agent'
+            tkind = kind.config.target_kind
             for error in incoming.errors: await self.notice(kind, incoming.chat_id, error)
             waiting = self.prompts.awaiting_text(sid)
             if waiting and incoming.text and not incoming.files:
@@ -246,7 +255,8 @@ class ChannelService:
             uploads = []
             for name, path in incoming.files:
                 try:
-                    if claude: uploads.append(await self.bridge.upload(sid, name, path))
+                    if tkind == 'agent': uploads.append(await self.bridge.upload(sid, name, path))
+                    elif tkind == 'more_agent': uploads.append(await self.bridge.upload_more(sid, name, path))
                     else: uploads.append(await self.bridge.upload_chat(sid, name, path))
                 except Exception as exc:
                     await self.notice(kind, incoming.chat_id, f'{name}: {getattr(exc, "detail", None) or exc}')
@@ -254,12 +264,13 @@ class ChannelService:
             if not incoming.text and not uploads: return
             label = KINDS[kind.config.type].label
             prefix = ('' if thread else self.take_outbox(kind.id, sid)) + f'[system] Via {label}:\n'
-            if claude: iid = self.bridge.deliver(sid, incoming.text, uploads, prefix=prefix)
+            if tkind == 'agent': iid = self.bridge.deliver(sid, incoming.text, uploads, prefix=prefix)
+            elif tkind == 'more_agent': iid = self.bridge.deliver_more(sid, incoming.text, uploads, prefix=prefix)
             else: iid = self.bridge.deliver_chat(sid, incoming.text, uploads, prefix=prefix)
             relay = self.relays.get(sid)
             if relay is None or relay.done or relay.kind is not kind:
                 if relay and not relay.done: relay.task.cancel()
-                relay = self.relays[sid] = Relay(self, kind, incoming.chat_id, sid, MODULES[kind.config.target_kind], thread=thread)
+                relay = self.relays[sid] = Relay(self, kind, incoming.chat_id, sid, MODULES[tkind], thread=thread)
             relay.track(iid, incoming.chat_id)
         except Exception as exc:
             for _, path in incoming.files: Path(path).unlink(missing_ok=True)
@@ -284,31 +295,59 @@ class ChannelService:
         self.note_chat(kind, incoming.chat_id)
         chat = incoming.chat_id
         try:
-            claude = kind.config.target_kind == 'agent'
+            tkind = kind.config.target_kind
+            claude = tkind == 'agent'
             if name in ('start', 'help'):
-                label = 'Agent' if claude else 'Assistant'
+                label = KIND_LABEL.get(tkind, 'Agent')
                 return await self.notice(kind, chat, f'{label}: {self.target_name(kind.config) or "(none)"}\n\n{HELP}')
             if name == 'new':
                 channel = kind.config
                 if not channel.target_id: return await self.notice(kind, chat, 'This channel is not bound to an agent or assistant yet.')
-                if claude: sid = self.bridge.create_claude(channel.target_id, '', origin='channel')
-                else: sid = self.bridge.create_chat(channel.target_id, '', origin='channel')
+                sid = self._create_session(channel)
                 kind.config = channel.model_copy(update={'session_id': sid})   # route at once; the write below syncs too
                 self.update(channel.id, session_id=sid)
                 return await self.notice(kind, chat, 'Started a new session. New messages go there.')
             if name not in ('model', 'effort', 'compact', 'stop'):
-                # Anything else (skills, custom slash commands) goes to Claude as typed.
+                # Anything else (skills, custom slash commands) goes to the agent as typed.
                 incoming.text = '/' + name + (' ' + arg if arg else '')
                 return await self.on_message(kind, incoming)
             sid, _ = self.target(kind, incoming)
             if name == 'compact':
-                if not claude: return await self.notice(kind, chat, 'Not supported')
-                self.bridge.control(sid, 'compact')
-                return await self.notice(kind, chat, 'Compacting the conversation...')
+                if claude:
+                    self.bridge.control(sid, 'compact')
+                    return await self.notice(kind, chat, 'Compacting the conversation...')
+                if tkind == 'more_agent':
+                    session = self.session(kind.config, sid)
+                    if any(c.get('name') == 'compact' for c in (session.get('commands') or [])):
+                        incoming.text = '/compact' + (' ' + arg if arg else '')
+                        return await self.on_message(kind, incoming)
+                return await self.notice(kind, chat, 'Not supported')
             if name == 'stop':
                 if claude: self.bridge.control(sid, 'interrupt')
+                elif tkind == 'more_agent': await self.bridge.stop('more_agents', sid)
                 else: await self.bridge.control_chat(sid, 'interrupt')
                 return await self.notice(kind, chat, 'Stopping.')
+            if tkind == 'more_agent':
+                session = self.session(kind.config, sid)
+                if not session.get('config_options'):
+                    await self.bridge.more_connect(sid)
+                    session = self.session(kind.config, sid)
+                category = 'model' if name == 'model' else 'thought_level'
+                opt = next((o for o in (session.get('config_options') or []) if o.get('category') == category), None)
+                if not opt: return await self.notice(kind, chat, f'/{name} is not supported by this agent.')
+                choices = opt.get('options') or []
+                if arg:
+                    match = next((o for o in choices if o['value'] == arg or o['value'].lower() == arg.lower() or o['name'].lower() == arg.lower()), None)
+                    if not match:
+                        valid = ', '.join(o['value'] for o in choices)
+                        raise ValueError(f'Unknown {name}. Use one of: {valid}')
+                    return await self.notice(kind, chat, await self.set_more_option(sid, opt['id'], match['value'], match['name']))
+                current = opt.get('currentValue') or ''
+                cur_label = next((o['name'] for o in choices if o['value'] == current), current or 'default')
+                rows = [[(('[x] ' if o['value'] == current else '') + o['name'],
+                          self.token(self.set_more_option, sid, opt['id'], o['value'], o['name']))] for o in choices]
+                text = f'Current {name}: {cur_label}. Pick one:'
+                return await kind.send_text(chat, html.escape(text), text, rows)
             if claude: values = self.agents.models() if name == 'model' else list(self.agents.efforts)
             else: values = self.bridge.chat_options(name)
             if arg: return await self.notice(kind, chat, await self.set_option(sid, name, arg, values, claude))
@@ -319,6 +358,10 @@ class ChannelService:
             await kind.send_text(chat, html.escape(text), text, rows)
         except Exception as exc:
             await self.notice(kind, chat, str(exc))
+
+    async def set_more_option(self, sid, config_id, value, label):
+        await self.bridge.more_option(sid, config_id, value)
+        return f'Set to {label}.'
 
     async def set_option(self, sid, name, value, values, claude=True):
         if value and (name == 'effort' or not claude) and value not in values:
@@ -332,17 +375,22 @@ class ChannelService:
         return agent.name if agent else ''
 
     def targets(self):
-        """Bindable targets: named Claude agents and Chat assistants (not the temporary / default ones)."""
+        """Bindable targets: named Claude agents, More Agents and Chat assistants (not the temporary / default ones)."""
         entities = self.bridge.entities()
-        return {'agents': entities['agent'], 'assistants': entities['assistant']}
+        return {'agents': entities['agent'], 'more_agents': entities['more_agent'], 'assistants': entities['assistant']}
+
+    def entity_name(self, kind, tid):
+        group = self.targets()[TARGET_KEY[kind]]
+        return next((t['name'] for t in group if t['id'] == tid), '')
 
     def target_name(self, channel):
-        group = self.targets()['agents' if channel.target_kind == 'agent' else 'assistants']
-        return next((t['name'] for t in group if t['id'] == channel.target_id), '')
+        return self.entity_name(channel.target_kind, channel.target_id)
 
     # Outbound from the built-in tool
     async def tool_send(self, caller, channel_id, text='', files=(), chat_id=''):
-        channel = next((c for c in self.tool_channels(caller['agent_id'], caller['session_id']) if c.id == channel_id), None)
+        module = caller.get('module', 'agents')
+        tkind = KIND_BY_MODULE.get(module, 'agent')
+        channel = next((c for c in self.tool_channels(caller['agent_id'], caller['session_id'], target_kind=tkind) if c.id == channel_id), None)
         if channel is None: raise ValueError('Unknown channel, or not available to this session')
         kind = self.live.get(channel.id, (None,))[0]
         if kind is None or kind.status != 'running': raise ValueError(f'Channel {channel.id} is not running')
@@ -352,8 +400,8 @@ class ChannelService:
             raise ValueError('chat_id must be a known chat of this channel')
         missing = [p for p in files if not Path(p).is_file()]
         if missing: raise ValueError(f'File not found: {missing[0]}')
-        session = self.bridge.view('agents', caller['session_id'])
-        header = f"[{self.agent_name(caller['agent_id'])} · {session.get('title') or 'New conversation'}]"
+        session = self.bridge.view(module, caller['session_id'])
+        header = f"[{self.entity_name(tkind, caller['agent_id'])} · {session.get('title') or 'New conversation'}]"
         sent = []
         chunks = render.split(text, kind.max_text - 100) if text.strip() else ['']
         for i, chunk in enumerate(chunks):

@@ -35,12 +35,12 @@ class Prompts:
 
     def awaiting_text(self, sid):
         """A question or plan on this session that a plain text message answers."""
-        return next((p for p in self.open.values() if p.sid == sid and p.request['kind'] in ('question', 'plan')), None)
+        return next((p for p in self.open.values() if p.sid == sid and p.request.get('kind') in ('question', 'plan')), None)
 
     async def show(self, kind, chat_id, sid, request):
         prompt = Prompt(kind, chat_id, sid, request)
         self.open[prompt.pid] = prompt
-        if request['kind'] == 'plan':
+        if request.get('kind') == 'plan':
             plan = (request['input'] or {}).get('plan') or ''
             for chunk in render.split(plan, kind.max_text):
                 await kind.send_text(chat_id, render.markdown(chunk), chunk)
@@ -49,7 +49,19 @@ class Prompts:
 
     def body(self, prompt):
         request = prompt.request
-        if request['kind'] == 'question':
+        if 'tool_call' in request and 'options' in request:
+            tc = request.get('tool_call') or {}
+            title = tc.get('title') or tc.get('command') or tc.get('tool_kind') or 'Tool'
+            raw_in = tc.get('input') or tc.get('rawInput')
+            detail = tc.get('command') or (render.summary({'input': raw_in}) if isinstance(raw_in, dict) else '') or (json.dumps(raw_in, ensure_ascii=False)[:300] if raw_in else '')
+            lines = [f"<b>Permission:</b> {html.escape(str(title))}"]
+            if detail: lines.append(f"<code>{html.escape(str(detail))}</code>")
+            if tc.get('reason'): lines.append(html.escape(str(tc['reason'])))
+            opts = request.get('options') or []
+            rows = [[(o['name'], self.service.token(self.reply_more, prompt.pid, o['option_id']))] for o in opts]
+            plain = f'Permission: {title}' + (f'\n{detail}' if detail else '')
+            return '\n'.join(lines), plain, rows
+        if request.get('kind') == 'question':
             q = prompt.questions[prompt.step]
             picked = prompt.answers.get(q['question'], [])
             count = f' ({prompt.step + 1}/{len(prompt.questions)})' if len(prompt.questions) > 1 else ''
@@ -90,12 +102,24 @@ class Prompts:
     async def resolved(self, sid, pid, decision):
         prompt = self.open.pop(pid, None)
         if not prompt or not prompt.message_id: return
-        note = OUTCOME.get(decision, decision)
-        try: await prompt.kind.edit_text(prompt.chat_id, prompt.message_id, f'{prompt.html}\n\n<i>{note}</i>',
+        if 'options' in prompt.request:
+            if decision is None: note = 'Cancelled'
+            else: note = next((o['name'] for o in prompt.request['options'] if o['option_id'] == decision), str(decision))
+        else:
+            note = OUTCOME.get(decision, str(decision))
+        try: await prompt.kind.edit_text(prompt.chat_id, prompt.message_id, f'{prompt.html}\n\n<i>{html.escape(note)}</i>',
                                          f'{prompt.plain}\n\n{note}', [])
         except Exception as exc: log.warning('Could not update prompt message: %s', exc)
 
     # Button and text handlers. Each returns a short toast text.
+    async def reply_more(self, pid, option_id):
+        prompt = self.open.get(pid)
+        if not prompt: return 'Already answered'
+        if not self.service.bridge.more_permission_reply(prompt.sid, pid, option_id):
+            self.open.pop(pid, None)
+            return 'Already answered'
+        return ''
+
     async def reply(self, pid, decision, mode=None, message=''):
         prompt = self.open.get(pid)
         if not prompt: return 'Already answered'

@@ -57,6 +57,13 @@ class FakeBridge:
     def items(self, module, sid):
         return self.acp.items(sid) if module=='more_agents' else self.transcripts.get(sid, [])
 
+    def entities(self):
+        return {
+            'agent': [{'id': a.id, 'name': a.name, 'description': a.description, 'avatar': a.avatar, 'avatar_url': ''} for a in self.acp.core.modules['agents'].agents()],
+            'more_agent': [{'id': a['id'], 'name': a['name'], 'description': a['description'], 'avatar': a['avatar'], 'avatar_url': ''} for a in self.acp.agents()],
+            'assistant': [],
+        }
+
     async def send(self, module, sid, prompt, interrupt=False):
         self.calls.append(('send', module, sid, prompt))
         if module=='more_agents': await self.acp.send(sid, prompt, now=interrupt)
@@ -363,16 +370,40 @@ async def test_wake_tools_validation_and_lifecycle(builtin):
     assert 'not found' in (await call(tools, 'wake_cancel', dict(id=999), error=True))['error']
 
 
-async def test_http_mcp_serves_collab_to_more_agents(builtin):
+async def test_http_mcp_serves_full_builtin_to_acp_and_collab_to_codex(builtin):
+    from server.more_agents.config import CodexAgent
+    from server.channels.config import ChannelConfig, write as write_channels
+    from test_channels import FakeKind
     b = builtin
     more = b.core.modules['more_agents']
     phone = more.agent('phone')
+    # Add a second session on phone so history tools have something to list/search/read
+    past = more.create_session('phone', 'Past ACP work')
+    more.runtime(past['id']).items.add('user', text='Find the secret alpha token')
+    more.runtime(past['id']).items.add('text', text='Found alpha in logs')
+    more.runtime(past['id']).flush()
     session = more.create_session('phone', 'Phone session')
+    # Bind a Telegram channel to phone (not bound to `session`) so channels tools appear too
+    ch_svc = b.core.modules['channels']
+    write_channels(ch_svc.config, channels=[ChannelConfig(id='phone-bot', name='Phone Bot', target_kind='more_agent', target_id='phone', allow_from=['99'], settings={'token': 't'})])
+    fake_ch = FakeKind(ch_svc.find('phone-bot'), ch_svc)
+    ch_svc.live['phone-bot'] = (fake_ch, asyncio.create_task(asyncio.sleep(3600)))
+    # Codex keeps builtin_tools collab-only behavior
+    more.config.data.agents.append(CodexAgent(id='codex1', name='Codex 1'))
+    csess = more.create_session('codex1', 'Codex session', cwd=str(b.app.state.paths.root))
     http = b.module.http
+    assert http.config_for(more.view(csess['id'])) is None
+    more.agent('codex1').builtin_tools = True
+    assert {t.name for t in http.tools_for(dict(module='more_agents', agent_id='codex1', session_id=csess['id']))} == {
+        'agents_list', 'agent_message', 'agent_status', 'agent_stop', 'agent_sessions'}
+    # ACP follows global + per-agent builtin_mcp overrides (same as Claude)
+    phone.builtin_mcp = {'enabled': False}
     assert http.config_for(more.view(session['id'])) is None
-    phone.builtin_tools = True
+    assert b.module.prompt_for('more_agents', 'phone', more.view(session['id'])) == ''
+    phone.builtin_mcp = {}
     config = http.config_for(more.view(session['id']))
     assert config['url']=='http://[::1]:18793/mcp/next'
+    assert 'brand-new session' in b.module.prompt_for('more_agents', 'phone', more.view(session['id']))
     b.config.builtin_mcp['mcp_url'] = 'https://agent.example.com/'
     assert http.config_for(more.view(session['id']))['url']=='https://agent.example.com/mcp/next'
     await http.start()
@@ -383,9 +414,52 @@ async def test_http_mcp_serves_collab_to_more_agents(builtin):
             init = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-03-26', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}}
             assert (await c.post('/mcp/next', json=init, headers=headers)).status_code==200
             listed = (await c.post('/mcp/next', json={'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}, headers=headers)).json()
-            assert {t['name'] for t in listed['result']['tools']}=={'agents_list', 'agent_message', 'agent_status', 'agent_stop', 'agent_sessions'}
-            called = (await c.post('/mcp/next', json={'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'agents_list', 'arguments': {}}}, headers=headers)).json()
-            rows = json.loads(called['result']['content'][0]['text'])
+            names = {t['name'] for t in listed['result']['tools']}
+            assert names == {
+                'history_list', 'history_search', 'history_read',
+                'agents_list', 'agent_message', 'agent_status', 'agent_stop', 'agent_sessions',
+                'channels_list', 'channel_send',
+                'wake_create', 'wake_edit', 'wake_list', 'wake_cancel',
+            }
+            async def mcp_call(rid, name, arguments=None):
+                res = (await c.post('/mcp/next', json={'jsonrpc': '2.0', 'id': rid, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments or {}}}, headers=headers)).json()
+                assert not res['result'].get('isError'), res
+                return json.loads(res['result']['content'][0]['text'])
+            # collab
+            rows = await mcp_call(3, 'agents_list')
             assert ('more_agents', 'phone') not in {(r['module'], r['agent_id']) for r in rows} and ('agents', 'worker') in {(r['module'], r['agent_id']) for r in rows}
+            # history
+            hlist = await mcp_call(4, 'history_list')
+            assert [h['session_id'] for h in hlist] == [past['id']]
+            hsearch = await mcp_call(5, 'history_search', {'query': 'alpha'})
+            assert [h['session_id'] for h in hsearch] == [past['id']]
+            hread = await mcp_call(6, 'history_read', {'session_id': past['id']})
+            assert hread['title'] == 'Past ACP work' and len(hread['items']) == 2
+            # channels
+            chlist = await mcp_call(7, 'channels_list')
+            assert [x['channel_id'] for x in chlist] == ['phone-bot']
+            chsent = await mcp_call(8, 'channel_send', {'channel_id': 'phone-bot', 'text': 'Hello from ACP'})
+            assert chsent == {'channel_id': 'phone-bot', 'chat_id': '99', 'messages': 1}
+            assert fake_ch.sent[-1]['plain'] == '[Phone · Phone session]\nHello from ACP'
+            # wake
+            prompt = 'Goal: check remote ACP job status on /srv. State: running. Steps: verify logs and notify user via phone-bot.'
+            w = await mcp_call(9, 'wake_create', {'title': 'ACP Check', 'prompt': prompt, 'in_minutes': 15})
+            assert w['kind'] == 'one_off'
+            task = b.core.modules['automations'].db.get_task(w['id'])
+            wake_data = json.loads(task['wake'])
+            assert wake_data['module'] == 'more_agents' and wake_data['agent_id'] == 'phone' and wake_data['cwd'] == '/'
+            assert len(await mcp_call(10, 'wake_list')) == 1
+            # Claude wake_list must NOT see phone's wake
+            assert await call(tools_for(b), 'wake_list') == []
+            edited = await mcp_call(11, 'wake_edit', {'id': w['id'], 'title': 'ACP Check 2'})
+            assert edited['title'] == 'ACP Check 2'
+            # Fire the More Agents wake and verify bridge.start_more is called
+            auto = b.core.modules['automations']
+            auto.loop = asyncio.get_running_loop()
+            b.bridge.calls.clear()
+            await auto.fire(auto.db.get_task(w['id']), 'manual')
+            assert any(c[0] == 'more_agents' and c[1] == 'phone' and c[3]['origin'] == 'wake' for c in b.bridge.calls)
+            await mcp_call(12, 'wake_cancel', {'id': w['id']})
     finally:
+        ch_svc.live.pop('phone-bot', None)[1].cancel()
         await http.stop()

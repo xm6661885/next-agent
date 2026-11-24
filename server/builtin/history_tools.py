@@ -61,8 +61,10 @@ def flatten(items, detail='summary', max_chars=4000):
 
 
 def history_tools(builtin, caller):
+    module = caller['module']
+
     def own():
-        return sorted((s for s in builtin.sessions('agents') if s['agent_id']==caller['agent_id']),
+        return sorted((s for s in builtin.sessions(module) if s['agent_id']==caller['agent_id']),
                       key=lambda s: s['updated_at'], reverse=True)
 
     async def listing(args):
@@ -73,7 +75,10 @@ def history_tools(builtin, caller):
                 and (args.origin is None or s.get('origin', 'ui')==args.origin)][:args.limit]
 
     async def search(args):
-        hits = await builtin.agents.search(caller['agent_id'], args.query, args.limit)
+        if module == 'more_agents':
+            hits = builtin.core.modules['more_agents'].search(caller['agent_id'], args.query, args.limit)
+        else:
+            hits = await builtin.agents.search(caller['agent_id'], args.query, args.limit)
         return [dict(session_id=h['session']['id'], title=h['session']['title'], snippet=h['snippet'],
                      updated_at=h['session']['updated_at']) for h in hits]
 
@@ -86,7 +91,7 @@ def history_tools(builtin, caller):
     async def read(args):
         session = next((s for s in own() if s['id']==args.session_id), None)
         if session is None: raise ValueError('Session does not belong to this agent')
-        raw = [i for i in builtin.core.bridge.items('agents', args.session_id) if in_window(i, args)]
+        raw = [i for i in builtin.core.bridge.items(module, args.session_id) if in_window(i, args)]
         items = flatten(raw, args.detail, args.max_chars)
         return dict(title=session['title'], total=len(items), offset=args.offset,
                     items=items[args.offset:args.offset+args.limit])

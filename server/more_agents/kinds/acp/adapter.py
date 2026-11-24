@@ -67,7 +67,10 @@ class AcpAdapter:
         if not loaded:
             result = await self.client.request('session/new', {'cwd': r.session['cwd'], 'mcpServers': servers})
             if not isinstance(result['sessionId'], str): raise ValueError('Invalid remote session id')
+            r.injected_prompt = ''
             r.session_changed(remote_id=result['sessionId'], modes=None, config_options=[], commands=[])
+        elif r.session.get('turns', 0) > 0 and not r.injected_prompt:
+            r.injected_prompt = r.system_prompt()
         self.options(result)
         if not loaded:
             for key, value in agent.config_defaults.items(): await self.set_option(key, value)
@@ -83,16 +86,45 @@ class AcpAdapter:
                 try: await self.set_mode(prev_mode)
                 except AcpError: pass
 
+    @staticmethod
+    def _kv_list(value):
+        if isinstance(value, dict): return [{'name': str(k), 'value': str(v)} for k, v in value.items()]
+        if isinstance(value, list):
+            return [{'name': str(item['name']), 'value': str(item['value'])} for item in value
+                    if isinstance(item, dict) and 'name' in item and 'value' in item]
+        return []
+
     def mcp_servers(self):
-        """The built-in tools as an HTTP MCP server, when the agent has them and declares mcpCapabilities.http."""
-        builtin = self.runtime.manager.core.modules.get('builtin')
-        config = builtin.http.config_for(self.runtime.session) if builtin else None
-        if not config: return []
-        if not (self.client.capabilities.get('mcpCapabilities') or {}).get('http'):
-            self.runtime.items.notice('warn', 'This agent does not support HTTP MCP servers; built-in tools are unavailable')
-            return []
-        return [{'type': 'http', 'name': config['name'], 'url': config['url'],
-                 'headers': [{'name': 'Authorization', 'value': 'Bearer '+config['token']}]}]
+        """Custom agent MCP servers plus the built-in HTTP MCP server, encoded for ACP session/new and session/load."""
+        r = self.runtime
+        agent = r.manager.agent(r.session['agent_id'])
+        mcp_caps = self.client.capabilities.get('mcpCapabilities') or {}
+        servers = []
+        for name, spec in (getattr(agent, 'mcp_servers', None) or {}).items():
+            transport = spec.get('type') or ('http' if spec.get('url') and not spec.get('command') else 'stdio')
+            if transport == 'http':
+                if not mcp_caps.get('http'):
+                    r.items.notice('warn', f'This agent does not support HTTP MCP servers; skipping "{name}"')
+                    continue
+                servers.append({'type': 'http', 'name': name, 'url': spec['url'], 'headers': self._kv_list(spec.get('headers'))})
+            elif transport == 'sse':
+                if not mcp_caps.get('sse'):
+                    r.items.notice('warn', f'This agent does not support SSE MCP servers; skipping "{name}"')
+                    continue
+                servers.append({'type': 'sse', 'name': name, 'url': spec['url'], 'headers': self._kv_list(spec.get('headers'))})
+            else:
+                servers.append({'name': name, 'command': spec['command'],
+                                'args': [str(a) for a in (spec.get('args') or [])], 'env': self._kv_list(spec.get('env'))})
+        builtin = r.manager.core.modules.get('builtin')
+        config = builtin.http.config_for(r.session) if builtin else None
+        if config:
+            if not mcp_caps.get('http'):
+                r.items.notice('warn', 'This agent does not support HTTP MCP servers; built-in tools are unavailable')
+            else:
+                servers = [s for s in servers if s['name'] != config['name']]
+                servers.append({'type': 'http', 'name': config['name'], 'url': config['url'],
+                                'headers': [{'name': 'Authorization', 'value': 'Bearer '+config['token']}]})
+        return servers
 
     async def run_turn(self, text, attachments):
         r = self.runtime

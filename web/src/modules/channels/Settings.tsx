@@ -21,14 +21,14 @@ const SECRET = new Set(['secret', 'password'])
 export function ChannelsSettings({ title }: { title: string }) {
   const [channels, setChannels] = useState<Channel[] | null>(null)
   const [types, setTypes] = useState<ChannelType[]>([])
-  const [targets, setTargets] = useState<{ agents: Target[]; assistants: Target[] }>({ agents: [], assistants: [] })
+  const [targets, setTargets] = useState<{ agents: Target[]; more_agents: Target[]; assistants: Target[] }>({ agents: [], more_agents: [], assistants: [] })
   const [draft, setDraft] = useState<Draft | null>(null)
   const [orig, setOrig] = useState<Channel | null>(null)
   const [pickTarget, setPickTarget] = useState(false)
   const [pickSession, setPickSession] = useState(false)
   const [saving, setSaving] = useState(false)
 
-  const load = () => channelsApi.list().then((r) => { setChannels(r.channels); setTypes(r.types); setTargets(r.targets || { agents: [], assistants: [] }) }).catch(toastError)
+  const load = () => channelsApi.list().then((r) => { setChannels(r.channels); setTypes(r.types); setTargets({ agents: [], more_agents: [], assistants: [], ...r.targets }) }).catch(toastError)
   useEffect(() => { load() }, [channelsVersion.value])
   // Poll lightly while a channel is starting, in case the events feed is down.
   const starting = !!channels?.some((c) => c.status === 'starting')
@@ -38,13 +38,15 @@ export function ChannelsSettings({ title }: { title: string }) {
     return () => clearInterval(t)
   }, [starting])
 
-  const targetOf = (kind: TargetKind, id: string) => (kind === 'agent' ? targets.agents : targets.assistants).find((x) => x.id === id)
+  const targetList = (kind: TargetKind) => kind === 'agent' ? targets.agents : kind === 'more_agent' ? targets.more_agents : targets.assistants
+  const targetOf = (kind: TargetKind, id: string) => targetList(kind).find((x) => x.id === id)
   const targetLabel = (kind: TargetKind, id: string) => `${KIND_LABEL[kind] || kind} · ${targetOf(kind, id)?.name || id}`
   const typeOf = (t: string) => types.find((x) => x.type === t)
   const fresh = (): Draft => {
-    const a = targets.agents[0], s = targets.assistants[0]
+    const a = targets.agents[0], m = targets.more_agents[0], s = targets.assistants[0]
+    const target_kind: TargetKind = a ? 'agent' : m ? 'more_agent' : 'assistant'
     return {
-      id: '', name: '', type: types[0]?.type || 'telegram', enabled: true, target_kind: a ? 'agent' : 'assistant', target_id: (a || s)?.id || '',
+      id: '', name: '', type: types[0]?.type || 'telegram', enabled: true, target_kind, target_id: (a || m || s)?.id || '',
       session_id: '', allow: '', stream: false, show_thinking: false, show_tools: false, settings: {},
     }
   }
@@ -91,7 +93,7 @@ export function ChannelsSettings({ title }: { title: string }) {
 
   return (
     <SettingsFrame title={title}>
-      <span class="fhint" style={{ display: 'block', padding: '0 4px' }}>A channel lets a chat app talk to one Claude agent or Chat assistant. Messages go to the bound session and replies come back.</span>
+      <span class="fhint" style={{ display: 'block', padding: '0 4px' }}>A channel lets a chat app talk to one Claude agent, More Agent, or Chat assistant. Messages go to the bound session and replies come back.</span>
       {channels === null ? <div class="skeleton" style={{ height: '120px', borderRadius: '20px' }} /> : (
         <div class="group">
           {channels.map((c) => {
@@ -109,7 +111,7 @@ export function ChannelsSettings({ title }: { title: string }) {
               </div>
             )
           })}
-          <button class="row press" disabled={!types.length || !(targets.agents.length + targets.assistants.length)} onClick={() => open(null)}>
+          <button class="row press" disabled={!types.length || !(targets.agents.length + targets.more_agents.length + targets.assistants.length)} onClick={() => open(null)}>
             <span class="label"><IconPlus width={16} height={16} /> Add channel</span>
           </button>
         </div>
@@ -159,7 +161,7 @@ export function ChannelsSettings({ title }: { title: string }) {
         </div>}
       </Sheet>
       <Sheet open={pickTarget} onClose={() => setPickTarget(false)} title="Talks to">
-        {([['agent', 'Agents', targets.agents], ['assistant', 'Assistants', targets.assistants]] as const).map(([kind, label, list]) => list.length > 0 && <>
+        {([['agent', 'Agents', targets.agents], ['more_agent', 'More Agents', targets.more_agents], ['assistant', 'Assistants', targets.assistants]] as const).map(([kind, label, list]) => list.length > 0 && <>
           <div class="group-title">{label}</div>
           <div class="group">
             {list.map((x) => (

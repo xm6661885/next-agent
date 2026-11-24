@@ -58,10 +58,17 @@ class Automations:
     def agent_ids(self):
         return {a.id for a in self.core.modules['agents'].agents()}
 
+    def more_agent_ids(self):
+        more = self.core.modules.get('more_agents')
+        return {a.id for a in more.config.data.agents} if more else set()
+
+    def wake_targets(self):
+        return {'agents': self.agent_ids(), 'more_agents': self.more_agent_ids()}
+
     async def create(self, body):
         """Create a task from a CreateTask body (wake or script fields); returns its id."""
         if body.action == 'wake':
-            fields = wake_fields(body, self.agent_ids(), self.db.get_task_by_name)
+            fields = wake_fields(body, self.wake_targets(), self.db.get_task_by_name)
         else:
             if self.db.get_task_by_name(body.name.strip()): raise ValueError('Task name already exists')
             fields = create_fields(self.cfg, body)
@@ -90,28 +97,36 @@ class Automations:
 
     async def fire(self, task, trigger):
         tid, wake = task['id'], json.loads(task['wake'])
+        module = wake.get('module') or 'agents'
         if trigger in ('cron', 'interval') and wake.get('until') and time.time() >= wake['until']:
             self.db.update_task(tid, enabled=0, next_run_at=None); return None
         run_id = self.db.create_run(tid, trigger, None)
         self.wake_running.add(tid)
         try:
             prompt = self.header(task, wake, self.db.count_runs(tid)) + '\n\n' + wake['prompt']
-            sid = self.core.bridge.start_claude(wake['agent_id'], prompt, title=task['description'] or task['name'],
-                                                origin='wake', parent=wake.get('source_session_id'))
+            if module == 'more_agents':
+                cwd = wake.get('cwd') or self.core.modules['more_agents'].agent(wake['agent_id']).cwd
+                parent = dict(module='more_agents', session_id=wake['source_session_id']) if wake.get('source_session_id') else None
+                sid = self.core.bridge.start_more(wake['agent_id'], prompt, cwd=cwd, title=task['description'] or task['name'],
+                                                  origin='wake', parent=parent)
+            else:
+                sid = self.core.bridge.start_claude(wake['agent_id'], prompt, title=task['description'] or task['name'],
+                                                    origin='wake', parent=wake.get('source_session_id'))
         except Exception:
             log.exception('wake task %s failed to start', tid)
             self.finished(task, run_id, -1); raise
         self.db.set_run_session(run_id, sid)
         self.db.update_task(tid, last_run_at=time.time())
         self.limit(task, wake)
-        watcher = asyncio.create_task(self.watch(task, run_id, sid))
+        watcher = asyncio.create_task(self.watch(task, run_id, sid, module=module))
         self.pending.add(watcher); watcher.add_done_callback(self.pending.discard)
         self.emit()
         return run_id
 
-    async def watch(self, task, run_id, sid):
+    async def watch(self, task, run_id, sid, module='agents'):
         code = 1
-        try: code = 1 if (await self.core.bridge.wait_claude(sid) or {}).get('is_error') else 0
+        wait = self.core.bridge.wait_more if module == 'more_agents' else self.core.bridge.wait_claude
+        try: code = 1 if (await wait(sid) or {}).get('is_error') else 0
         except Exception: log.exception('wake task %s run %s failed', task['id'], run_id)
         finally: self.finished(task, run_id, code)
 
@@ -131,38 +146,45 @@ class Automations:
     async def stop_wake(self, task):
         run = self.db.get_open_run(task['id'])
         if not run or not run['session_id']: return False
-        await self.core.bridge.stop('agents', run['session_id']); return True
+        module = (json.loads(task['wake']) if task.get('wake') else {}).get('module') or 'agents'
+        await self.core.bridge.stop(module, run['session_id']); return True
 
     # Public API for the built-in MCP wake tools.
-    async def create_wake(self, agent_id, title, prompt, *, at=None, every=None, cron=None,
+    async def create_wake(self, agent_id, title, prompt, *, module='agents', cwd=None, at=None, every=None, cron=None,
                           source_session_id=None, max_runs=None, until=None):
         """at: epoch (one-off); every: seconds or cron: expression (recurring). Returns the task view."""
-        wake = dict(agent_id=agent_id, prompt=prompt, source_session_id=source_session_id, max_runs=max_runs, until=until)
+        wake = dict(module=module, agent_id=agent_id, prompt=prompt, source_session_id=source_session_id,
+                    max_runs=max_runs, until=until, cwd=cwd)
         if at is not None: kind = dict(task_kind='one_off', one_off_trigger='scheduled', scheduled_at=at)
         else: kind = dict(schedule_type='cron', schedule_value=cron) if cron else dict(schedule_type='interval', schedule_value=str(every))
         tid = await self.create(CreateTask(action='wake', description=title, wake=wake, **kind))
         return view(self.db.get_task(tid), self.wake_running)
 
-    def list_wakes(self, agent_id):
-        return [view(t, self.wake_running) for t in self.db.list_tasks()
-                if t['action'] == 'wake' and json.loads(t['wake'])['agent_id'] == agent_id]
+    def list_wakes(self, agent_id, module='agents'):
+        rows = []
+        for t in self.db.list_tasks():
+            if t['action'] != 'wake': continue
+            w = json.loads(t['wake'])
+            if (w.get('module') or 'agents') == module and w['agent_id'] == agent_id:
+                rows.append(view(t, self.wake_running))
+        return rows
 
-    def cancel_wake(self, agent_id, task_id):
-        task = next((t for t in self.list_wakes(agent_id) if t['id'] == task_id), None)
+    def cancel_wake(self, agent_id, task_id, *, module='agents'):
+        task = next((t for t in self.list_wakes(agent_id, module=module) if t['id'] == task_id), None)
         if task is None: raise ValueError('Wake not found for this agent')
         if task['task_kind'] == 'one_off':
             if not self.db.cancel_one_off(task_id): raise ValueError('Wake is not pending')
         else: self.db.update_task(task_id, enabled=0, next_run_at=None)
         self.emit()
 
-    def update_wake(self, agent_id, task_id, *, title=None, wake=None, timing=None):
+    def update_wake(self, agent_id, task_id, *, module='agents', title=None, wake=None, timing=None):
         """Edit a pending/enabled wake. timing: (at, every, cron) from the wake tools, or None to keep the schedule."""
-        task = next((t for t in self.list_wakes(agent_id) if t['id'] == task_id), None)
+        task = next((t for t in self.list_wakes(agent_id, module=module) if t['id'] == task_id), None)
         if task is None: raise ValueError('Wake not found for this agent')
         if task_id in self.wake_running and task['task_kind'] == 'one_off': raise ValueError('Wake is running')
         fields = {}
         if title: fields['description'] = description(title)
-        if wake is not None: fields['wake'] = wake_value(wake, self.agent_ids())
+        if wake is not None: fields['wake'] = wake_value(wake, self.wake_targets())
         if timing:
             at, every, cron = timing
             if at is not None:

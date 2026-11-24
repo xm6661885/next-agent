@@ -1,7 +1,7 @@
 # Built-in MCP
 
 An in-process MCP server (`claude_agent_sdk.create_sdk_mcp_server`) named **`next`** that the Agents module injects
-into Claude sessions. Tools appear to the model as `mcp__next__<tool>`. More Agents get the collab tools over HTTP (see below). Code: `server/builtin/`.
+into Claude sessions. Tools appear to the model as `mcp__next__<tool>`. More Agents get the built-in tools over HTTP (see below). Code: `server/builtin/`.
 
 ## Config
 Global, in `agents.toml`:
@@ -23,7 +23,8 @@ Per agent (`[[agents]]` and `[temp_agent]`), new `AgentSettings` fields:
 - `builtin_mcp: {enabled?, history?, collab?, channels?, wake?}`: each key that is present overrides the global value;
   absent keys follow the global value. Default `{}`.
 - `reachable: bool = false`: whether other agents may message this agent (`agent_message`). More Agents agents have the
-  same field in `more_agents.toml`, plus `builtin_tools` (get the collab tools over HTTP).
+  same field in `more_agents.toml`. ACP (`acp` / `acp_stdio`) agents also have the same per-agent `builtin_mcp` overrides
+  (`enabled, history, collab, channels, wake`) and custom `mcp_servers`; Codex keeps `builtin_tools` (collab only).
 
 Effective categories for a session = master && category, after the agent override. If none are on, no server is
 injected. `channels` is only on when the agent has an enabled channel not bound to this session. Sessions with `origin == "subagent"` never get `collab` (no nested delegation). `wake` needs the Automations
@@ -81,11 +82,14 @@ session and rejected for Claude agents. Every session with the collab category g
 started by another agent.
 
 ### HTTP endpoint for More Agents
-`POST /mcp/next` is a stateless streamable HTTP MCP server with the collab tools. ACP and Codex sessions get it when
-`[builtin_mcp] enabled` and `collab` are on and the More Agents agent has `builtin_tools = true`. Auth is
-`Authorization: Bearer <token>`, a token signed with the app secret naming `[module, agent_id, session_id]`; the
-caller identity comes from it. ACP sends it in `session/new` and `session/load` `mcpServers` as
-`{type: "http", name: "next", url, headers}` when the agent declares `mcpCapabilities.http` (otherwise a warning notice).
+`POST /mcp/next` is a stateless streamable HTTP MCP server. ACP (`acp`, `acp_stdio`) sessions get all effective
+categories (`history`, `collab`, `channels`, `wake`) using the same global `[builtin_mcp]` + per-agent `builtin_mcp`
+overrides as Claude agents; when `wake` is on, `wake_guide` is injected via `core.prompts` on the first turn (or when
+changed). Codex sessions get the `collab` tools when `[builtin_mcp] enabled` and `collab` are on and the agent has
+`builtin_tools = true`. Auth is `Authorization: Bearer <token>`, a token signed with the app secret naming
+`[module, agent_id, session_id]`; the caller identity comes from it. ACP sends it in `session/new` and `session/load`
+`mcpServers` as `{type: "http", name: "next", url, headers}` when the agent declares `mcpCapabilities.http` (otherwise a
+warning notice), alongside any custom `mcp_servers` configured on the agent.
 Codex gets it in `thread/start` / `thread/resume` `config.mcp_servers.next = {url, http_headers}`; that table replaces
 the user's, so servers from `$CODEX_HOME/config.toml` are copied in.
 

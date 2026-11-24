@@ -38,10 +38,11 @@ class FakeKind(ChannelKind):
 
 def setup(app, **values):
     service = app.state.core.modules['channels']
-    channel = ChannelConfig(id='bot', name='Bot', target_kind='agent', target_id='claude', allow_from=['42'], settings={'token': 't'}, **values)
+    defaults = dict(id='bot', name='Bot', target_kind='agent', target_id='claude', allow_from=['42'], settings={'token': 't'})
+    channel = ChannelConfig(**{**defaults, **values})
     write(service.config, channels=[channel])
-    kind = FakeKind(service.find('bot'), service)
-    service.live['bot'] = (kind, asyncio.create_task(asyncio.sleep(3600)))
+    kind = FakeKind(service.find(channel.id), service)
+    service.live[channel.id] = (kind, asyncio.create_task(asyncio.sleep(3600)))
     return service, kind
 
 
@@ -231,4 +232,58 @@ async def test_new_command_binds_a_new_session(app):
         assert second and second != first and app.state.index.sessions[second]['origin'] == 'channel'
         assert kind.config.session_id == second and 'new session' in kind.sent[-1]['plain']
     finally:
+        await app.state.manager.shutdown()
+
+
+async def test_more_agent_channel_binding_permissions_commands_and_tool_send(app, tmp_path):
+    from test_more_agents_acp import Peer
+    peer = Peer()
+    await peer.start()
+    more = app.state.core.modules['more_agents']
+    await more.create_agent({'kind': 'acp', 'id': 'phone', 'name': 'Phone', 'host': '127.0.0.1', 'port': peer.port, 'cwd': '/'})
+    service, kind = setup(app, target_kind='more_agent', target_id='phone')
+    try:
+        assert 'phone' in [t['id'] for t in service.targets()['more_agents']]
+        # Inbound message creates and binds a More Agents session, injects channel prompt, relays reply
+        await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Hello ACP'))
+        sid = service.find('bot').session_id
+        assert sid and more.view(sid)['origin'] == 'channel' and more.view(sid)['agent_id'] == 'phone'
+        await until(lambda: sid not in service.relays)
+        assert any('Hello ACP' in m['plain'] for m in kind.sent) and kind.sent[-1]['plain'] == 'Done'
+        first_prompt = next(b['text'] for r in peer.requests if r['method'] == 'session/prompt' for b in r['params']['prompt'] if b['type'] == 'text')
+        assert 'through a chat app (Telegram)' in first_prompt and '[system] Via Telegram:\nHello ACP' in first_prompt
+
+        # ACP permission request becomes inline buttons and resolves on callback
+        await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='permission'))
+        await until(lambda: any(m['buttons'] for m in kind.sent))
+        prompt_msg = next(m for m in kind.sent if m['buttons'])
+        assert 'Permission' in prompt_msg['plain'] and prompt_msg['buttons'][0][0][0] == 'Allow'
+        await service.on_callback(kind, '42', '42', prompt_msg['buttons'][0][0][1], 'cb')
+        await until(lambda: any('Allow' in e['html'] for e in kind.edits))
+        await until(lambda: sid not in service.relays)
+
+        # /model lists ACP config options and switches them
+        await service.on_command(kind, Incoming(chat_id='42', user_id='42'), 'model', 'large')
+        assert 'Large' in kind.sent[-1]['plain']
+        assert more.view(sid)['config_options'][0]['currentValue'] == 'large'
+
+        # /new creates a fresh More Agents session and binds it
+        await service.on_command(kind, Incoming(chat_id='42', user_id='42'), 'new', '')
+        sid2 = service.find('bot').session_id
+        assert sid2 and sid2 != sid and more.view(sid2)['origin'] == 'channel'
+
+        # tool_send from another ACP session + reply routes back to that session
+        other = more.create_session('phone', 'Worker ACP')['id']
+        caller = dict(module='more_agents', agent_id='phone', session_id=other)
+        assert [c.id for c in service.tool_channels('phone', other, target_kind='more_agent')] == ['bot']
+        sent = await service.tool_send(caller, 'bot', 'ACP update')
+        assert sent == {'channel_id': 'bot', 'chat_id': '42', 'messages': 1}
+        assert kind.sent[-1]['plain'] == '[Phone · Worker ACP]\nACP update'
+        await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Got it', reply_to=kind.sent[-1]['id']))
+        await until(lambda: any(x['kind'] == 'user' and 'Got it' in x['text'] for x in more.items(other)))
+        await until(lambda: other not in service.relays)
+    finally:
+        service.live.pop('bot', None)[1].cancel()
+        await more.close()
+        await peer.close()
         await app.state.manager.shutdown()

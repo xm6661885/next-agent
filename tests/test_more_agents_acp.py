@@ -86,7 +86,7 @@ class Peer:
                                   content=[{'type': 'content', 'content': {'type': 'text', 'text': 'one'}},
                                            {'type': 'content', 'content': {'type': 'text', 'text': 'two'}},
                                            {'type': 'diff', 'path': '/tmp/x', 'oldText': 'old', 'newText': 'new'}])
-                if text=='permission':
+                if text.splitlines()[-1]=='permission':
                     rid = 'agent-'+str(message['id'])
                     future = asyncio.get_running_loop().create_future()
                     self.permissions[rid] = future
@@ -131,7 +131,7 @@ class Peer:
                         assert params['clientCapabilities']=={'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False}
                         result = {'agentCapabilities': self.capabilities, 'agentInfo': {'name': 'fake', 'title': 'Fake ACP', 'version': '1'}}
                     elif method=='session/new':
-                        assert params['mcpServers']==[]
+                        assert isinstance(params['mcpServers'], list)
                         self.serial += 1
                         sid = str(self.serial)
                         self.sessions.add(sid)
@@ -750,3 +750,46 @@ async def test_acp_stdio_lifecycle_usage_restore_and_reaper(tmp_path, monkeypatc
         assert bad["ok"] is False and "fatal startup error" in bad["error"]
     finally:
         await core.stop()
+
+
+async def test_acp_custom_mcp_servers_and_prompt_injection(acp):
+    m = acp.manager
+    acp.peer.capabilities['mcpCapabilities'] = {'http': True, 'sse': False}
+    await m.patch_agent('phone', {
+        'mcp_servers': {
+            'fs': {'command': 'npx', 'args': ['-y', 'fs-srv'], 'env': {'TOKEN': 'abc'}},
+            'docs': {'type': 'http', 'url': 'https://docs.example/mcp', 'headers': {'X-Key': '123'}},
+            'legacy': {'type': 'sse', 'url': 'https://legacy.example/sse'},
+        },
+        'builtin_mcp': {'enabled': True, 'history': False},
+    })
+    assert m.agent('phone').builtin_mcp == {'enabled': True, 'history': False}
+    with pytest.raises(HTTPException):
+        await m.patch_agent('phone', {'mcp_servers': {'bad': {'type': 'http', 'url': 'ftp://nope'}}})
+
+    # Add a core.prompts provider and verify it is injected once per remote session and re-injected on lost session
+    prompt_text = ['Guidance v1']
+    acp.core.prompts.append(lambda module, aid, session: prompt_text[0] if module == 'more_agents' and aid == 'phone' else '')
+    sid = (await m.run_turn('phone', 'first', cwd='/'))['session_id']
+    new_req = next(r for r in acp.peer.requests if r['method'] == 'session/new')
+    assert new_req['params']['mcpServers'] == [
+        {'name': 'fs', 'command': 'npx', 'args': ['-y', 'fs-srv'], 'env': [{'name': 'TOKEN', 'value': 'abc'}]},
+        {'type': 'http', 'name': 'docs', 'url': 'https://docs.example/mcp', 'headers': [{'name': 'X-Key', 'value': '123'}]},
+    ]
+    assert any(i['kind'] == 'notice' and i['level'] == 'warn' and 'SSE' in i['text'] for i in m.items(sid))
+
+    prompts_sent = [next(b['text'] for b in r['params']['prompt'] if b['type'] == 'text')
+                    for r in acp.peer.requests if r['method'] == 'session/prompt']
+    assert prompts_sent[0] == '[system]\nGuidance v1\n\nfirst'
+    # Second turn with unchanged prompt must NOT repeat guidance
+    await m.run_turn('phone', 'second', session_id=sid)
+    prompts_sent = [next(b['text'] for b in r['params']['prompt'] if b['type'] == 'text')
+                    for r in acp.peer.requests if r['method'] == 'session/prompt']
+    assert prompts_sent[1] == 'second'
+    # Lost remote session resets injected prompt so fresh session gets it again
+    await m.sleep(sid)
+    acp.peer.load_missing = True
+    await m.run_turn('phone', 'third', session_id=sid)
+    prompts_sent = [next(b['text'] for b in r['params']['prompt'] if b['type'] == 'text')
+                    for r in acp.peer.requests if r['method'] == 'session/prompt']
+    assert prompts_sent[2] == '[system]\nGuidance v1\n\nthird'

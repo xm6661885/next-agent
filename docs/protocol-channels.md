@@ -1,10 +1,10 @@
 # Channels protocol
 
-Message channels let a chat app talk to a Claude agent session or a Chat assistant session. Types: Telegram.
+Message channels let a chat app talk to a Claude agent session, a More Agent session, or a Chat assistant session. Types: Telegram.
 Code: `server/channels/`; the bot implementations (`ChannelKind`, `render.py`) live in the shared package
 `server/messaging/` because GroupChat (`protocol-groupchat.md`) runs bots too.
-A channel is bound to one target: a named Claude agent (never `_temp`) or a Chat assistant (never `_default`), and one
-of its sessions.
+A channel is bound to one target: a named Claude agent (never `_temp`), a More Agent (`acp`, `acp_stdio`, `codex`), or a
+Chat assistant (never `_default`), and one of its sessions.
 
 ## Layout
 - `config.py`: `data/config/channels.toml` (also in the raw config editor as `channels`).
@@ -29,8 +29,8 @@ id = "my-bot"            # slug from the name, fixed after creation
 name = "My bot"
 type = "telegram"
 enabled = true
-target_kind = "agent"     # agent | assistant
-target_id = "claude"      # Claude agent id or Chat assistant id
+target_kind = "agent"     # agent | more_agent | assistant
+target_id = "claude"      # Claude agent id, More Agent id, or Chat assistant id
 session_id = ""          # bound session; "" = created (origin "channel") and bound on the first message
 allow_from = ["12345"]   # sender ids; "*" = everyone; empty = nobody (the bot answers unknown senders once with their id)
 stream = false           # edit one message while the turn runs instead of "typing" + final reply
@@ -80,7 +80,7 @@ fields apply live. Any change asks live CLIs to reconfigure (the prompt and tool
 ## REST (auth required)
 | Method | Path | Body / result |
 |---|---|---|
-| GET | `/api/channels` | `{channels: [Channel], types: [{type, label, fields: [{key, label, kind, placeholder}]}], default_prompt, targets: {agents: [Target], assistants: [Target]}}` |
+| GET | `/api/channels` | `{channels: [Channel], types: [{type, label, fields: [{key, label, kind, placeholder}]}], default_prompt, targets: {agents: [Target], more_agents: [Target], assistants: [Target]}}` |
 | POST | `/api/channels` | editable fields (below) -> `Channel` |
 | PATCH | `/api/channels/{id}` | editable fields -> `Channel`. `settings` is merged. Changing the target clears `session_id` unless given. |
 | DELETE | `/api/channels/{id}` | `{ok: true}` |

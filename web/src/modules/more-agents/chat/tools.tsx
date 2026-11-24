@@ -7,6 +7,7 @@ import { highlightCode, escapeHtml } from './markdown'
 import { Spark } from '../../../components/crab'
 import { IconChevron, IconClose } from '../../../components/icons'
 import { shortPath } from '../../../lib/util'
+import { navigate } from '../../../lib/router'
 
 export interface AcpToolItem extends ToolItem {
   acp_kind?: string
@@ -33,6 +34,12 @@ export function toolSummary(it: { name: string; acp_kind?: string; input?: any; 
   return { verb, arg: short(it.name || (where ? shortPath(where) : ''), 110) }
 }
 
+function wakeTaskId(it: AcpToolItem): string | null {
+  if (!it.result || it.result.is_error) return null
+  if (!/(?:^|__|:\s*)wake_create$/.test(it.name || '')) return null
+  try { const r = JSON.parse(it.result.content); const id = r?.id ?? r?.task_id; return id !== undefined && id !== null ? String(id) : null } catch { return null }
+}
+
 export function ToolCard({ it }: { it: AcpToolItem }) {
   const [open, setOpen] = useState(false)
   const { verb, arg } = toolSummary(it)
@@ -45,6 +52,7 @@ export function ToolCard({ it }: { it: AcpToolItem }) {
   const isFetch = kind === 'fetch'
   const isSearch = kind === 'search'
   const isMcp = it.name?.startsWith('mcp__') || false
+  const wakeId = wakeTaskId(it)
   return (
     <div class={`tool ${running ? 'running' : ''} ${err ? 'err' : ''} ${open ? 'open' : ''}`}>
       <button class="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -57,6 +65,7 @@ export function ToolCard({ it }: { it: AcpToolItem }) {
         <div class="tool-sub">
           {running ? <span class="tool-wait">{it.status === 'pending' ? 'Waiting' : 'Running'}<Elapsed ts={it.ts} /></span>
             : <span>{err ? short(it.result?.content, 100) || 'Failed' : diffs.length ? `${diffs.length} file${diffs.length > 1 ? 's' : ''} changed` : short(it.result?.content, 80) || 'Done'}</span>}
+          {wakeId && <button class="tool-view" onClick={() => navigate({ name: 'automation-task', taskId: wakeId })}>Open</button>}
         </div>
       )}
       {open && (

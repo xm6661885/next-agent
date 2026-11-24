@@ -206,9 +206,10 @@ def router(core, manager):
         return await manager.test(aid)
 
     @api.get('/api/more-agents/agents/{aid}/sessions')
-    async def sessions(aid: str):
+    async def sessions(aid: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=0, ge=0)):
         manager.agent(aid)
-        return sorted((manager.view(s['id']) for s in manager.store.sessions.values() if s['agent_id']==aid), key=lambda s: s['updated_at'], reverse=True)
+        rows = sorted((manager.view(s['id']) for s in manager.store.sessions.values() if s['agent_id']==aid), key=lambda s: s['updated_at'], reverse=True)
+        return rows[offset:offset+limit] if limit else rows[offset:]
 
     @api.post('/api/more-agents/agents/{aid}/sessions')
     async def create_session(aid: str, body: dict):
@@ -216,18 +217,7 @@ def router(core, manager):
 
     @api.get('/api/more-agents/agents/{aid}/search')
     async def search(aid: str, q: str = ''):
-        manager.agent(aid)
-        if not q.strip(): return []
-        results = []
-        for session in sorted(manager.store.sessions.values(), key=lambda s: s['updated_at'], reverse=True):
-            if session['agent_id']!=aid: continue
-            for item in manager.store.load_items(session['id']):
-                text = item.get('text', '') or (item.get('result') or {}).get('content', '')
-                at = text.lower().find(q.lower())
-                if at>=0:
-                    results.append({'session': manager.view(session['id']), 'snippet': text[max(0, at-60):at+140]})
-                    break
-        return results
+        return manager.search(aid, q, limit=0)
 
     @api.get('/api/more-agents/sessions/{sid}')
     async def session(sid: str): return manager.view(sid)

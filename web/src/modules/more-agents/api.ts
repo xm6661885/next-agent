@@ -15,13 +15,18 @@ interface BaseAgent {
   status?: AgentStatus; info?: { name: string; title?: string; version?: string } | null
   capabilities?: AgentCapabilities; recent?: MoreSession[]
 }
+export type BuiltinMcpOverrides = Partial<Record<'enabled' | 'history' | 'collab' | 'channels' | 'wake', boolean>>
 export interface AcpAgent extends BaseAgent {
   kind: 'acp'; host: string; port: number; token: string
   config_defaults: Record<string, string>
+  mcp_servers?: Record<string, any>
+  builtin_mcp?: BuiltinMcpOverrides
 }
 export interface AcpStdioAgent extends BaseAgent {
   kind: 'acp_stdio'; command: string; args: string[]; env: Record<string, string>
   config_defaults: Record<string, string>
+  mcp_servers?: Record<string, any>
+  builtin_mcp?: BuiltinMcpOverrides
 }
 export interface CodexAgent extends BaseAgent {
   kind: 'codex'; command: string; args: string[]; env: Record<string, string>

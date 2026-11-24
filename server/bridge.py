@@ -76,6 +76,21 @@ class AgentBridge:
         """Create a More Agents session (cwd None = the agent's cwd); returns its id."""
         return self.more().create_session(agent_id,title,origin,cwd=cwd)['id']
 
+    async def upload_more(self, session_id, name, path):
+        return await self.more().upload_file(session_id,name,path)
+
+    def deliver_more(self, session_id, text, uploads=(), prefix=''):
+        return self.more().deliver(session_id,text,uploads,prefix)
+
+    def more_permission_reply(self, session_id, pid, option_id):
+        return self.more().permission_reply(session_id,pid,option_id)
+
+    async def more_option(self, session_id, config_id, value):
+        await self.more().set_option(session_id,config_id,value)
+
+    async def more_connect(self, session_id):
+        await self.more().connect(session_id)
+
     def entities(self):
         """Named agents of every module: {agent, more_agent, assistant: [{id, name, description, avatar, avatar_url}]}.
         Excludes the temporary Claude agent and the default Chat assistant."""

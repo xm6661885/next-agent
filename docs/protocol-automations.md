@@ -37,7 +37,7 @@ type Task = {
   action: 'script'|'wake';
   wake: Wake|null;                 // Decoded; null for scripts
 }
-type Wake = { agent_id: string; prompt: string; source_session_id: string|null; max_runs: number|null; until: number|null };
+type Wake = { module?: 'agents'|'more_agents'; agent_id: string; prompt: string; source_session_id: string|null; max_runs: number|null; until: number|null; cwd?: string|null };
 type Run = { id; task_id; started_at; finished_at; exit_code; trigger; log_path: string|null; session_id: string|null };
 ```
 
@@ -105,8 +105,8 @@ only queues for the next scheduler tick.
 
 ### Wake tasks
 
-`action:"wake"` tasks start a NEW Claude session of `wake.agent_id` instead of a script. Create with
-`{"action":"wake","description":"<title>","wake":{agent_id, prompt, source_session_id?, max_runs?, until?}, ...schedule}`:
+`action:"wake"` tasks start a NEW session of `wake.agent_id` (in `wake.module`, default `"agents"`, or `"more_agents"`) instead of a script. Create with
+`{"action":"wake","description":"<title>","wake":{module?, agent_id, prompt, source_session_id?, max_runs?, until?, cwd?}, ...schedule}`:
 script/args/create_script are ignored, `script` is stored as `''`, and `name` is optional (generated as
 `wake-<slug>` with `-2`, `-3`... on clash). The agent must exist and the prompt be nonblank (422). Schedules are the
 same as scripts (one-off, or recurring `manual`/`interval`/`cron`) except `webhook` (422). PATCH accepts `wake` as a

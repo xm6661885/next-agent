@@ -60,10 +60,33 @@ class Builtin:
                      and (name!='channels' or channels is not None and bool(channels.tool_channels(agent.id, session['id'])))
                      and (name!='wake' or 'automations' in self.core.modules))
 
+    def categories_for_more(self, agent, session):
+        """Effective built-in tool categories for a More Agents session.
+        ACP (TCP/stdio) has the same four categories and global+per-agent overrides as Claude agents;
+        Codex keeps the collaboration-only builtin_tools switch."""
+        global_switches = self.agents.settings()
+        if agent.kind not in ('acp', 'acp_stdio'):
+            return ('collab',) if (global_switches.get('enabled') and global_switches.get('collab', True) and agent.builtin_tools) else ()
+        switches = {**global_switches, **agent.builtin_mcp}
+        if not switches.get('enabled', False): return ()
+        channels = self.core.modules.get('channels')
+        return tuple(name for name in ('history', 'collab', 'channels', 'wake') if switches.get(name, True)
+                     and (name!='channels' or channels is not None and bool(channels.tool_channels(agent.id, session['id'], target_kind='more_agent')))
+                     and (name!='wake' or 'automations' in self.core.modules))
+
     def prompt_for(self, module, aid, session):
         """core.prompts provider: the wake-up guidance for sessions that have the wake tools."""
-        agent = next((a for a in self.agents.agents() if a.id==aid), None) if module=='agents' else None
-        if agent is None or 'wake' not in self.categories_for(agent, session): return ''
+        if module == 'agents':
+            agent = next((a for a in self.agents.agents() if a.id==aid), None)
+            if agent is None or 'wake' not in self.categories_for(agent, session): return ''
+        elif module == 'more_agents':
+            more = self.core.modules.get('more_agents')
+            if more is None: return ''
+            try: agent = more.agent(aid)
+            except Exception: return ''
+            if 'wake' not in self.categories_for_more(agent, session): return ''
+        else:
+            return ''
         return self.agents.settings().get('wake_guide') or DEFAULT_WAKE_GUIDE
 
     @staticmethod
@@ -74,28 +97,30 @@ class Builtin:
                  'wake': ('wake_create', 'wake_edit', 'wake_list', 'wake_cancel')}
         return ['mcp__next__'+name for category in categories for name in names[category]]
 
-    def servers_for(self, agent, session):
+    def _tools_for_categories(self, categories, caller):
         from .history_tools import history_tools
         from .channel_tools import channel_tools
         from .wake_tools import wake_tools
-        categories = self.categories_for(agent, session)
-        if not categories: return {}
-        caller = dict(module='agents', agent_id=agent.id, session_id=session['id'])
         factories = {'history': lambda c: history_tools(self, c),
                      'collab': self.collab.tools,
                      'channels': lambda c: channel_tools(self, c),
                      'wake': lambda c: wake_tools(self, c)}
-        tools = [tool for category in categories for tool in factories[category](caller)]
-        return {'next': create_sdk_mcp_server('next', tools=tools)}
+        return [tool for category in categories for tool in factories[category](caller)]
+
+    def servers_for(self, agent, session):
+        categories = self.categories_for(agent, session)
+        if not categories: return {}
+        caller = dict(module='agents', agent_id=agent.id, session_id=session['id'])
+        return {'next': create_sdk_mcp_server('next', tools=self._tools_for_categories(categories, caller))}
 
     def more_tools(self, caller, session):
-        """Tools a More Agents session gets over HTTP: collaboration only, when on globally and for the agent."""
-        switches = self.agents.settings()
+        """Tools a More Agents session gets over HTTP."""
         more = self.core.modules.get('more_agents')
+        if more is None: return []
         try: agent = more.agent(session['agent_id'])
         except Exception: return []
-        if not (switches.get('enabled') and switches.get('collab', True) and agent.builtin_tools): return []
-        return self.collab.tools(caller)
+        categories = self.categories_for_more(agent, session)
+        return self._tools_for_categories(categories, caller) if categories else []
 
     def public_url(self):
         """Base URL More Agents use to reach this server; [builtin_mcp] mcp_url, else loopback on the listen port

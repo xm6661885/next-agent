@@ -14,8 +14,8 @@ IDs match `^[a-z0-9-]{1,40}$`; omitted IDs on creation are derived from the name
 
 | kind | Additional fields and defaults |
 |---|---|
-| `acp` | `host` (required), `port` (required, 1..65535), `token=''`, `cwd='/'`, `config_defaults={}` |
-| `acp_stdio` | `command` (required), `args=[]`, `env={}`, `cwd='~'`, `config_defaults={}` |
+| `acp` | `host` (required), `port` (required, 1..65535), `token=''`, `cwd='/'`, `config_defaults={}`, `mcp_servers={}`, `builtin_mcp={}` |
+| `acp_stdio` | `command` (required), `args=[]`, `env={}`, `cwd='~'`, `config_defaults={}`, `mcp_servers={}`, `builtin_mcp={}` |
 | `codex` | `command='codex'`, `args=[]`, `env={}`, `cwd='~'`, `model=''`, `effort=''`, `mode='full-access'`, `instructions=''` |
 
 Empty model means the CLI default; empty effort means model default. `args` are extra **app-server** arguments.
@@ -131,7 +131,7 @@ All paths below are under `/api/more-agents`.
 | GET/POST | `/agents/{aid}/avatar` | Image bytes / multipart `file` (2 MiB max) -> agent view |
 | POST | `/agents/{aid}/test` | `{ok,info,config_options,error?,models?}`; failures return ok:false |
 | GET | `/agents/{aid}/models` | Cached native model list, ACP `[]` |
-| GET/POST | `/agents/{aid}/sessions` | Session views newest first / `{cwd?,title?}` -> session view, preload scheduled |
+| GET/POST | `/agents/{aid}/sessions` | Session views newest first (optional `offset`, `limit`) / `{cwd?,title?}` -> session view, preload scheduled |
 | GET | `/agents/{aid}/search?q=` | `[{session,snippet}]` over persisted items |
 | GET/PATCH/DELETE | `/sessions/{sid}` | Session view / `{title?}` / `{ok:true}` |
 | POST | `/sessions/{sid}/read` | Session view with unread false |

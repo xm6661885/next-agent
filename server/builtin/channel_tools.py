@@ -15,13 +15,15 @@ class Send(Input):
 
 
 def channel_tools(builtin, caller):
+    target_kind = 'more_agent' if caller['module'] == 'more_agents' else 'agent'
+
     def channels():
         return builtin.core.modules['channels']
 
     async def listing(args):
         service = channels()
         rows = []
-        for c in service.tool_channels(caller['agent_id'], caller['session_id']):
+        for c in service.tool_channels(caller['agent_id'], caller['session_id'], target_kind=target_kind):
             chats = list(dict.fromkeys(filter(None, [service.state.get(c.id, {}).get('last_chat'), *(u for u in c.allow_from if u != '*')])))
             rows.append(dict(channel_id=c.id, name=c.name, type=c.type, default_chat=chats[0] if chats else '', chats=chats))
         return rows

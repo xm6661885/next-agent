@@ -25,6 +25,7 @@ const CATS = [
   ] },
   { key: 'wake', label: 'Wake-ups', hint: 'Let an agent schedule a new session of itself, at a time or on a repeat, with a handoff prompt.', tools: [
     ['wake_create', 'Schedule a new session at a time or on a repeat, with a handoff prompt.'],
+    ['wake_edit', 'Edit a pending or recurring wake-up.'],
     ['wake_list', 'Wake-ups created by this agent.'],
     ['wake_cancel', 'Cancel one.'],
   ] },
@@ -45,7 +46,7 @@ export function BuiltinMcpSettings({ title }: { title: string }) {
   return (
     <SettingsFrame title={title} dirty={dirty} saving={saving} onSave={() => form && save({ builtin_mcp: form.builtin_mcp })}>
       {!b ? <div class="skeleton" style={{ height: '200px', borderRadius: '20px' }} /> : <>
-        <span class="fhint" style={{ display: 'block', padding: '0 4px' }}>Tools Claude agents can call. More Agents can get Collaboration over HTTP when turned on in their settings. Each agent can override these in its own settings.</span>
+        <span class="fhint" style={{ display: 'block', padding: '0 4px' }}>Tools Claude and ACP agents can call (ACP over HTTP MCP). Codex agents can also enable Collaboration in their settings. Each agent can override these in its own settings.</span>
         <div class="group">
           <div class="row"><span class="label">Enable built-in tools<span class="hint">Master switch.</span></span><Switch on={b.enabled} onChange={(v) => set('enabled', v)} label="Enable built-in tools" /></div>
           {CATS.map((c) => (
@@ -58,7 +59,7 @@ export function BuiltinMcpSettings({ title }: { title: string }) {
         <div class="group-title">More Agents</div>
         <div class="group">
           <label class="field"><span class="flabel">Server URL</span>
-            <input class="input mono" disabled={!b.enabled || !b.collab} value={b.mcp_url || ''} placeholder={(form?.server?.host || '').includes(':') ? `http://[::1]:${form?.server?.port ?? 18793}` : `http://127.0.0.1:${form?.server?.port ?? 18793}`}
+            <input class="input mono" disabled={!b.enabled} value={b.mcp_url || ''} placeholder={(form?.server?.host || '').includes(':') ? `http://[::1]:${form?.server?.port ?? 18793}` : `http://127.0.0.1:${form?.server?.port ?? 18793}`}
               onInput={(e) => setText('mcp_url', (e.target as HTMLInputElement).value)} />
             <span class="fhint">Base URL More Agents use to reach the built-in tools at /mcp/next. Empty uses loopback on this server's port ([::1] when it listens on IPv6), which works when the agent runs on this machine. Set it when a remote ACP agent connects, or the domain or port changes. Sessions pick it up on their next connect.</span>
           </label>

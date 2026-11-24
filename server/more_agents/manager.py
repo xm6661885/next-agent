@@ -157,6 +157,49 @@ class MoreAgentsManager:
         """Queue a message; `now` interrupts the running turn so it goes next. Returns the turn future."""
         return self.runtime(session_id).enqueue(prompt, now=now)
 
+    def deliver(self, session_id, text, uploads=(), prefix=''):
+        """Channel delivery: queue or steer with optional attachments and prefix; returns the user item id."""
+        full = prefix + text if text else prefix.strip()
+        future = self.runtime(session_id).enqueue(full, attachments=list(uploads))
+        return future.item_id
+
+    async def upload_file(self, session_id, name, path):
+        """Store a local file as a session upload; returns the attachment record."""
+        self.session(session_id)
+        data = Path(path).read_bytes()
+        class _File:
+            filename = name
+            async def read(self, n=-1): return data if n < 0 else data[:n]
+        return await self.store.upload(session_id, _File())
+
+    def permission_reply(self, session_id, pid, option_id):
+        """Answer a pending permission request; returns False when already resolved."""
+        runtime = self.runtimes.get(session_id)
+        if runtime is None or pid not in runtime.permissions: return False
+        runtime.reply_permission(pid, option_id)
+        return True
+
+    def search(self, aid, query, limit=20):
+        """Search titles and transcripts of an agent's sessions, newest first."""
+        self.agent(aid)
+        needle = query.strip().lower()
+        if not needle: return []
+        results = []
+        for session in sorted(self.store.sessions.values(), key=lambda s: s['updated_at'], reverse=True):
+            if session['agent_id'] != aid: continue
+            title = session.get('title') or ''
+            if needle in title.lower():
+                results.append({'session': self.view(session['id']), 'snippet': title})
+            else:
+                for item in self.store.load_items(session['id']):
+                    text = item.get('text', '') or (item.get('result') or {}).get('content', '')
+                    at = text.lower().find(needle)
+                    if at >= 0:
+                        results.append({'session': self.view(session['id']), 'snippet': text[max(0, at-60):at+140]})
+                        break
+            if limit and len(results) >= limit: break
+        return results
+
     async def stop(self, session_id):
         await self.runtime(session_id).submit('interrupt')
 

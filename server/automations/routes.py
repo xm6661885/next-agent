@@ -81,7 +81,7 @@ def router(core, manager):
     @private.patch('/tasks/{ref}')
     async def edit(ref:str, body:EditTask):
         current = task(ref)
-        fields = checked(edit_fields, manager.cfg, current, body, manager.agent_ids() if body.wake else ())
+        fields = checked(edit_fields, manager.cfg, current, body, manager.wake_targets() if body.wake else ())
         db.update_task(current['id'], **fields)
         fresh = db.get_task(current['id'])
         if fields.keys() & {'schedule_type','schedule_value','scheduled_at'}:

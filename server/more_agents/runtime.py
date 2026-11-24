@@ -31,6 +31,7 @@ class SessionRuntime:
         self.flush_handle = self.warm_future = self.last_future = None
         self.steered = []
         self.retry_at, self.retry_delay = None, 1
+        self.injected_prompt = ''
         self.items = Items(manager.store.load_items(sid), self.item_event)
         recovered = False
         for item in self.items.items:
@@ -98,6 +99,7 @@ class SessionRuntime:
         if not self.session['title'] and text: self.session_changed(title=text[:60])
         payload = dict(item=item, text=text, attachments=attachments, steer=steer, model=model, effort=effort, now=now)
         future = self.submit('send', payload)
+        future.item_id = item['id']
         self.last_future = future
         return future
 
@@ -159,6 +161,14 @@ class SessionRuntime:
             option = next((o for o in self.session['config_options'] if o.get('category') == category), None)
             if option: await self.adapter.set_option(option['id'], value)
 
+    def system_prompt(self):
+        """Extra system guidance from core.prompts providers (e.g. wake-up guide, channel prompt)."""
+        parts = []
+        for provider in getattr(self.manager.core, 'prompts', ()):
+            text = provider('more_agents', self.session['agent_id'], self.session)
+            if text: parts.append(text)
+        return '\n\n'.join(parts)
+
     async def _start(self):
         payload, future = self.queued.popleft()
         self.active = (payload, future)
@@ -169,7 +179,13 @@ class SessionRuntime:
             self.state_change('running')
             self.items.patch(payload['item'], pending=False, queued=False)
             text = payload['text']
-            if self.manager.agent(self.session['agent_id']).timestamp and not text.lstrip().startswith('/'): text = stamp()+text
+            is_cmd = text.lstrip().startswith('/')
+            if self.manager.agent(self.session['agent_id']).timestamp and not is_cmd: text = stamp()+text
+            if not is_cmd:
+                extra = self.system_prompt()
+                if extra and extra != self.injected_prompt:
+                    text = f'[system]\n{extra}\n\n{text}' if text else f'[system]\n{extra}'
+                    self.injected_prompt = extra
             self.turn = await self.adapter.run_turn(text, payload['attachments'])
         except TurnError as exc:
             self.finish('error', str(exc))
