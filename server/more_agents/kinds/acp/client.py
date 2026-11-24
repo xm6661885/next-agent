@@ -1,8 +1,13 @@
-"""JSON-RPC over authenticated newline-delimited TCP."""
+"""JSON-RPC over authenticated newline-delimited TCP or local stdio subprocess."""
 import asyncio
 import inspect
 import json
+import logging
+import os
+import signal
+from collections import deque
 
+log = logging.getLogger(__name__)
 LINE_LIMIT = 16 * 1024 * 1024
 
 
@@ -15,8 +20,10 @@ class AcpError(Exception):
 class AcpConnection:
     def __init__(self, on_request=None, on_notification=None):
         self.on_request, self.on_notification = on_request, on_notification
-        self.reader = self.writer = self.reader_task = None
+        self.proc = self.reader = self.writer = self.reader_task = self.stderr_task = None
+        self.stderr_tail = deque(maxlen=10)
         self.closed = asyncio.get_running_loop().create_future()
+        self.write_lock = asyncio.Lock()
         self.pending = {}
         self.handlers = set()
         self.counter = 0
@@ -32,6 +39,23 @@ class AcpConnection:
         self.reader_task = asyncio.create_task(self._read())
         return self
 
+    async def open_stdio(self, command, args=(), env=None, cwd=None):
+        self.proc = await asyncio.create_subprocess_exec(
+            command, *args,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env={**os.environ, **(env or {})}, cwd=cwd, limit=LINE_LIMIT, start_new_session=True)
+        self.reader, self.writer = self.proc.stdout, self.proc.stdin
+        self.stderr_task = asyncio.create_task(self._drain_stderr())
+        self.reader_task = asyncio.create_task(self._read())
+        return self
+
+    async def _drain_stderr(self):
+        async for raw in self.proc.stderr:
+            line = raw.decode(errors='replace').rstrip()
+            if line:
+                self.stderr_tail.append(line)
+                log.debug('acp stdio: %s', line)
+
     async def initialize(self, version=''):
         result = await self.request('initialize', {
             'protocolVersion': 1, 'clientCapabilities': {'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False},
@@ -46,8 +70,9 @@ class AcpConnection:
         if self.closed.done() or not self.writer: raise ConnectionError('ACP connection is closed')
         line = (json.dumps(message, ensure_ascii=False) + '\n').encode()
         if len(line)>LINE_LIMIT: raise ValueError('ACP message exceeds 16 MB')
-        self.writer.write(line)
-        await self.writer.drain()
+        async with self.write_lock:
+            self.writer.write(line)
+            await self.writer.drain()
 
     async def begin_request(self, method, params):
         self.counter += 1
@@ -117,13 +142,15 @@ class AcpConnection:
                     if future and not future.done():
                         if 'error' in message: future.set_exception(AcpError(err['code'], err['message']))
                         else: future.set_result(message['result'])
+            if self.proc and self.stderr_tail:
+                error = ConnectionError('ACP process closed: ' + ' | '.join(list(self.stderr_tail)[-3:]))
         except asyncio.CancelledError: pass
         except Exception as exc: error = ConnectionError(f'ACP connection failed: {exc}')
         finally:
             for future in self.pending.values():
                 if not future.done(): future.set_exception(error)
             self.pending.clear()
-            if self.writer: self.writer.close()
+            if self.writer and not self.writer.is_closing(): self.writer.close()
             if not self.closed.done(): self.closed.set_result(error)
 
     async def close(self):
@@ -131,8 +158,20 @@ class AcpConnection:
         if self.reader_task: await asyncio.gather(self.reader_task, return_exceptions=True)
         for task in self.handlers: task.cancel()
         await asyncio.gather(*self.handlers, return_exceptions=True)
-        if self.writer:
-            self.writer.close()
+        if self.proc:
+            if self.proc.returncode is None:
+                if self.writer and not self.writer.is_closing(): self.writer.close()
+                try: await asyncio.wait_for(self.proc.wait(), 3)
+                except asyncio.TimeoutError:
+                    try: os.killpg(self.proc.pid, signal.SIGKILL)
+                    except ProcessLookupError: pass
+                    except OSError: self.proc.kill()
+                    await self.proc.wait()
+            else: await self.proc.wait()
+        elif self.writer:
+            if not self.writer.is_closing(): self.writer.close()
             try: await self.writer.wait_closed()
             except (ConnectionError, OSError): pass
+        if self.stderr_task and not self.stderr_task.done(): self.stderr_task.cancel()
+        if self.stderr_task: await asyncio.gather(self.stderr_task, return_exceptions=True)
         if not self.closed.done(): self.closed.set_result(ConnectionError('ACP connection closed'))

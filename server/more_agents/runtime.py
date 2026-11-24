@@ -6,6 +6,7 @@ from collections import deque
 from uuid import uuid4
 from fastapi import HTTPException
 from .config import now
+from ..config import stamp
 from .items import Items
 from .store import page
 from .kinds.base import TurnEnded, TurnError
@@ -88,13 +89,14 @@ class SessionRuntime:
         if not self.worker or self.worker.done(): self.worker = asyncio.create_task(self._worker())
         return future
 
-    def enqueue(self, text, attachments=None, client_id=None, *, steer=True, model='', effort=''):
+    def enqueue(self, text, attachments=None, client_id=None, *, steer=True, model='', effort='', now=False):
+        """now: jump the queue and interrupt the running turn so this message goes next (used when steering is unavailable)."""
         attachments = attachments or []
         if not isinstance(text, str) or not text and not attachments: raise ValueError('Message is empty')
         queued = self.active is not None or bool(self.queued) or any(i.get('pending') for i in self.items.items)
         item = self.items.add('user', text=text, attachments=attachments, pending=True, queued=queued, client_id=client_id)
         if not self.session['title'] and text: self.session_changed(title=text[:60])
-        payload = dict(item=item, text=text, attachments=attachments, steer=steer, model=model, effort=effort)
+        payload = dict(item=item, text=text, attachments=attachments, steer=steer, model=model, effort=effort, now=now)
         future = self.submit('send', payload)
         self.last_future = future
         return future
@@ -166,7 +168,9 @@ class SessionRuntime:
             await self.apply_choices(payload['model'], payload['effort'])
             self.state_change('running')
             self.items.patch(payload['item'], pending=False, queued=False)
-            self.turn = await self.adapter.run_turn(payload['text'], payload['attachments'])
+            text = payload['text']
+            if self.manager.agent(self.session['agent_id']).timestamp and not text.lstrip().startswith('/'): text = stamp()+text
+            self.turn = await self.adapter.run_turn(text, payload['attachments'])
         except TurnError as exc:
             self.finish('error', str(exc))
         except Exception as exc:
@@ -203,9 +207,18 @@ class SessionRuntime:
                         self.items.patch(payload['item'], pending=False, queued=False, steered=True)
                         self.steered.append(future)
                         return
-                self.queued.append((payload, future))
+                if payload.get('now'):
+                    self.queued.appendleft((payload, future))
+                    await self.interrupt_turn()
+                else: self.queued.append((payload, future))
                 return
-            if typ == 'interrupt':
+            if typ == 'send_now':
+                found = next((entry for entry in self.queued if entry[0]['item']['id'] == payload), None)
+                if not found: raise ValueError('Message was already delivered')
+                self.queued.remove(found)
+                self.queued.appendleft(found)
+                await self.interrupt_turn()
+            elif typ == 'interrupt':
                 self.cancel_prompts()
                 if self.turn:
                     self.state_change('interrupting')
@@ -245,6 +258,12 @@ class SessionRuntime:
                 self.items.notice('error', str(exc)); self.flush()
                 if not future.done(): future.set_result(None)
             elif not future.done(): future.set_exception(exc)
+
+    async def interrupt_turn(self):
+        if self.turn and not self.turn.done() and self.state == 'running':
+            self.cancel_prompts()
+            self.state_change('interrupting')
+            await self.adapter.interrupt()
 
     async def _worker(self):
         incoming = None

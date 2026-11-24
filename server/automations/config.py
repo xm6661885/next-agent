@@ -14,6 +14,8 @@ class AutomationsConfig(BaseModel):
     shell_bin: str = '/bin/bash'
     webhook_secret: str = ''
     poll_interval_sec: float = Field(default=2, gt=0, allow_inf_nan=False)
+    log_retention_days: float = Field(default=3, ge=0, allow_inf_nan=False)   # 0 keeps every run
+    logs_dir: str = ''   # run log directory; empty = automations/logs in the data folder
 
 
 TEMPLATE = '''scripts_dir = "automations/scripts"
@@ -21,6 +23,8 @@ python_bin = "automations/venv/bin/python"
 shell_bin = "/bin/bash"
 webhook_secret = ""
 poll_interval_sec = 2
+log_retention_days = 3   # finished runs and their logs older than this are deleted; 0 keeps all
+logs_dir = ""            # where run logs go; empty = automations/logs in the data folder
 '''
 
 
@@ -44,11 +48,12 @@ def resolved(config, data_root):
         return str((p if p.is_absolute() else Path(data_root) / p).resolve())
     return {**config.model_dump(), 'scripts_dir': path(config.scripts_dir),
             'python_bin': path(config.python_bin), 'shell_bin': path(config.shell_bin),
-            'data_dir': str(Path(data_root) / 'automations')}
+            'data_dir': str(Path(data_root) / 'automations'),
+            'logs_dir': path(config.logs_dir) if config.logs_dir else str(Path(data_root) / 'automations' / 'logs')}
 
 
 def ensure_dirs(cfg):
-    for directory in (Path(cfg['data_dir']) / 'logs', Path(cfg['data_dir']) / 'tmp',
+    for directory in (Path(cfg['logs_dir']), Path(cfg['data_dir']) / 'tmp',
                       *(Path(cfg['scripts_dir']) / name for name in ('cron', 'once', 'lib'))):
         directory.mkdir(parents=True, exist_ok=True)
 

@@ -66,7 +66,7 @@ async def test_message_creates_bound_session_and_relays_reply(app, tmp_path):
         await until(lambda: FakeClaudeSDKClient.instances and FakeClaudeSDKClient.instances[-1].queries)
         client = FakeClaudeSDKClient.instances[-1]
         content = client.queries[-1]['message']['content']
-        assert content[0]['text'] == '[via Telegram] Hello' and 'The user sent a file' in content[-1]['text']
+        assert content[0]['text'] == '[system] Via Telegram:\nHello' and 'The user sent a file' in content[-1]['text']
         assert 'through a chat app (Telegram)' in client.options.system_prompt['append']
         await until(lambda: any(x['kind'] == 'user' and not x['pending'] for x in runtime.items.items))
         client.push(AssistantMessage(content=[TextBlock(f'**Done**\n<send-file path="{out}"/>')], model='opus'))
@@ -118,8 +118,30 @@ async def test_tool_send_and_reply_routes_to_origin_session(app, tmp_path):
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Thanks', reply_to=kind.sent[-1]['id']))
         assert service.relays[other].thread and app.state.index.sessions[other]['title'] == 'Research'
         assert any(x['kind'] == 'user' and x['text'].endswith('Thanks') for x in app.state.manager.get_or_create(other).items.items)
+        # A reply thread does not consume the outbox; the next message to the bound session carries it once.
+        await service.tool_send(caller, 'bot', 'B' * 3000)
+        await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Next'))
+        bound_text = next(x['text'] for x in app.state.manager.get_or_create(bound).items.items if x['kind'] == 'user')
+        assert bound_text.startswith('[system] Since your last reply, other sessions sent')
+        assert f'session_id {other}' in bound_text and 'Report ready' in bound_text and '[truncated 1000 chars]' in bound_text
+        assert bound_text.endswith('[system] Via Telegram:\nNext')
+        assert service.take_outbox('bot', bound) == ''
     finally:
         await app.state.manager.shutdown()
+
+
+async def test_outbox_keeps_recent_and_counts_omitted(app):
+    service, kind = setup(app)
+    bound = app.state.index.create('claude', 'Bound')['id']
+    service.update('bot', session_id=bound)
+    await asyncio.sleep(0)
+    other = app.state.index.create('claude', 'Other')['id']
+    caller = dict(module='agents', agent_id='claude', session_id=other)
+    for i in range(25): await service.tool_send(caller, 'bot', f'm{i}')
+    block = service.take_outbox('bot', bound)
+    assert '5 earlier message(s) were omitted' in block and 'm24' in block and 'm4\n' not in block
+    assert service.take_outbox('bot', bound) == ''
+    await app.state.manager.shutdown()
 
 
 def test_channel_routes(logged):
@@ -171,7 +193,7 @@ async def test_assistant_target_queues_while_replying(app):
         sid = service.find('bot').session_id
         assert chat.view(sid)['origin'] == 'channel' and chat.view(sid)['assistant_id'] == 'writer'
         await until(lambda: kind.sent and kind.sent[-1]['plain'] == 'ok')
-        assert sent == ['[via Telegram] Hello']
+        assert sent == ['[system] Via Telegram:\nHello']
         await service.on_command(kind, Incoming(chat_id='42', user_id='42'), 'compact', '')
         assert kind.sent[-1]['plain'] == 'Not supported'
     finally:

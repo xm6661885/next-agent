@@ -19,7 +19,9 @@ An ACP agent is one `[[agents]]` entry in `data/config/more_agents.toml` with `k
 | `config_defaults` | `{}` | `{config_id: value}` applied with `session/set_config_option` after each new remote session (not after a successful load). |
 | `id` | derived from name | `^[a-z0-9-]{1,40}$`. Immutable. |
 | `avatar`, `description`, `group`, `order` | see protocol-more-agents.md | UI only. |
-| `as_subagent` | `false` | When true, Claude agents can start tasks on it through the built-in collab tools (`task_create` needs an explicit `cwd`). |
+| `reachable` | `false` | When true, other agents can message it through the built-in collab tools (`agent_message` needs an explicit `cwd` for a new session). |
+| `builtin_tools` | `false` | Give its sessions the collab tools over HTTP MCP (needs `mcpCapabilities.http`). |
+| `timestamp` | `false` | Prefix every prompt with `[system] <local date time>`. |
 
 ```toml
 [[agents]]
@@ -30,7 +32,7 @@ host = "10.0.0.5"
 port = 7700
 token = "s3cret"
 cwd = "/srv/work"
-as_subagent = true
+reachable = true
 [agents.config_defaults]
 model = "large"
 ```

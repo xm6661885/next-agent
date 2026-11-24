@@ -77,7 +77,7 @@ class Runner:
         script = resolve_script(self.cfg['scripts_dir'], task['script'])
         command = interpreter_for(script, self.cfg) + [script] + json.loads(task.get('args') or '[]') + list(extra_args or [])
         root = Path(self.cfg['data_dir'])
-        logs = root / 'logs'; logs.mkdir(parents=True, exist_ok=True)
+        logs = Path(self.cfg['logs_dir']); logs.mkdir(parents=True, exist_ok=True)
         tmp = root / 'tmp'; tmp.mkdir(parents=True, exist_ok=True)
         log_path = logs / f"{task['name']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
         run_id = self.db.create_run(task['id'], trigger, str(log_path))

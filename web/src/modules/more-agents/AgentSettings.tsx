@@ -6,14 +6,15 @@ import { back, navigate } from '../../lib/router'
 import { CRAB_COLORS, Crab, Spark } from '../../components/crab'
 import { BackButton, SecretInput, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
 import { IconBolt, IconTrash } from '../../components/icons'
-import { moreAgentsApi, type MoreAgent, type AcpAgent, type CodexAgent, type ConfigOption, type Model } from './api'
+import { moreAgentsApi, type MoreAgent, type AcpAgent, type AcpStdioAgent, type CodexAgent, type ConfigOption, type Model } from './api'
 import { MoreAgentAvatar } from './chat/Chat'
 import { ModelPicker } from '../../components/ModelPicker'
 import { EffortSlider } from '../../components/EffortSlider'
 import { DirPicker } from '../../components/DirPicker'
 
-const BLANK_ACP: Partial<AcpAgent> = { kind: 'acp', name: '', avatar: 'crab:blue', description: '', group: '', host: '', port: 8788, token: '', cwd: '/', config_defaults: {}, as_subagent: false }
-const BLANK_CODEX: Partial<CodexAgent> = { kind: 'codex', name: '', avatar: 'crab:blue', description: '', group: '', command: 'codex', args: [], env: {}, cwd: '~', model: '', effort: '', mode: 'full-access', instructions: '', as_subagent: false }
+const BLANK_ACP: Partial<AcpAgent> = { kind: 'acp', name: '', avatar: 'crab:blue', description: '', group: '', host: '', port: 8788, token: '', cwd: '/', config_defaults: {}, reachable: false, timestamp: false, builtin_tools: false }
+const BLANK_CODEX: Partial<CodexAgent> = { kind: 'codex', name: '', avatar: 'crab:blue', description: '', group: '', command: 'codex', args: [], env: {}, cwd: '~', model: '', effort: '', mode: 'full-access', instructions: '', reachable: false, timestamp: false, builtin_tools: false }
+const BLANK_ACP_STDIO: Partial<AcpStdioAgent> = { kind: 'acp_stdio', name: '', avatar: 'crab:blue', description: '', group: '', command: '', args: [], env: {}, cwd: '~', config_defaults: {}, reachable: false, timestamp: false, builtin_tools: false }
 
 export function MoreAgentSettings({ agentId }: { agentId?: string }) {
   const isNew = !agentId
@@ -23,7 +24,7 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
   const [groups, setGroups] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [tested, setTested] = useState<{ ok: boolean; error?: string; options?: ConfigOption[]; info?: AcpAgent['info']; models?: Model[] } | null>(null)
+  const [tested, setTested] = useState<{ ok: boolean; error?: string; config_options?: ConfigOption[]; info?: AcpAgent['info']; models?: Model[] } | null>(null)
   const [models, setModels] = useState<Model[]>([])
   const [dirPicker, setDirPicker] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -34,8 +35,9 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
     } else {
       // Read ?kind= query param and initialize
       const query = new URLSearchParams(window.location.search)
-      const kind = query.get('kind') as 'acp' | 'codex' | null
+      const kind = query.get('kind') as 'acp' | 'acp_stdio' | 'codex' | null
       if (kind === 'codex') setA({ ...BLANK_CODEX })
+      else if (kind === 'acp_stdio') setA({ ...BLANK_ACP_STDIO })
       else setA({ ...BLANK_ACP })
     }
     moreAgentsApi.groups().then((g) => setGroups(g.groups)).catch(() => {})
@@ -59,6 +61,9 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
     if (a.kind === 'acp') {
       const acp = a as Partial<AcpAgent>
       if (!acp.host?.trim() || !acp.port) return toast('Host and port are required', 'error')
+    } else if (a.kind === 'acp_stdio') {
+      const stdio = a as Partial<AcpStdioAgent>
+      if (!stdio.command?.trim()) return toast('Command is required', 'error')
     }
     const body: Partial<MoreAgent> = { ...a }
     delete body.status; delete body.info
@@ -92,9 +97,11 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
     try { const saved = await moreAgentsApi.uploadAvatar(agentId!, f); setA({ ...a, avatar: saved.avatar, order: saved.order }); toast('Avatar updated') } catch (err) { toastError(err) }
   }
 
-  const options = tested?.options || []
+  const options = tested?.config_options || []
   const kind = a.kind || 'acp'
   const acp = kind === 'acp' ? (a as Partial<AcpAgent>) : null
+  const stdio = kind === 'acp_stdio' ? (a as Partial<AcpStdioAgent>) : null
+  const acpLike = acp || stdio
   const codex = kind === 'codex' ? (a as Partial<CodexAgent>) : null
 
   // Model picker for Codex
@@ -128,7 +135,9 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
                 <span class="flabel">Agent type</span>
                 <div class="chips" role="radiogroup">
                   <button type="button" role="radio" aria-checked={kind === 'acp'} class={`chip ${kind === 'acp' ? 'pink' : ''}`}
-                    onClick={() => setA({ ...BLANK_ACP, name: a.name, description: a.description, group: a.group })}>ACP</button>
+                    onClick={() => setA({ ...BLANK_ACP, name: a.name, description: a.description, group: a.group })}>ACP (HTTP)</button>
+                  <button type="button" role="radio" aria-checked={kind === 'acp_stdio'} class={`chip ${kind === 'acp_stdio' ? 'pink' : ''}`}
+                    onClick={() => setA({ ...BLANK_ACP_STDIO, name: a.name, description: a.description, group: a.group })}>ACP (stdio)</button>
                   <button type="button" role="radio" aria-checked={kind === 'codex'} class={`chip ${kind === 'codex' ? 'pink' : ''}`}
                     onClick={() => setA({ ...BLANK_CODEX, name: a.name, description: a.description, group: a.group })}>Codex</button>
                 </div>
@@ -185,12 +194,56 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
                   </div>
                 )}
               </div>
+            </>
+          )}
 
+          {stdio && (
+            <>
+              <div class="group-title">Command</div>
+              <div class="group">
+                <label class="field"><span class="flabel">Command</span>
+                  <input class="input mono" value={stdio.command} placeholder="agy" autocapitalize="off" spellcheck={false} onInput={(e) => set('command', (e.target as HTMLInputElement).value)} />
+                </label>
+                <label class="field"><span class="flabel">Arguments</span>
+                  <input class="input mono" value={(stdio.args || []).join(' ')} placeholder="acp --process-per-session"
+                    autocapitalize="off" spellcheck={false} onInput={(e) => set('args', (e.target as HTMLInputElement).value.split(' ').filter(Boolean))} />
+                  <span class="fhint">Separate with spaces, e.g. acp --process-per-session for Antigravity.</span>
+                </label>
+                <label class="field"><span class="flabel">Environment</span>
+                  <textarea class="input mono" rows={3} value={Object.entries(stdio.env || {}).map(([k, v]) => `${k}=${v}`).join('\n')} placeholder="KEY=value, one per line"
+                    autocapitalize="off" spellcheck={false} onInput={(e) => {
+                      const lines = (e.target as HTMLTextAreaElement).value.split('\n')
+                      const env: Record<string, string> = {}
+                      for (const l of lines) {
+                        const [k, ...v] = l.split('=')
+                        if (k.trim()) env[k.trim()] = v.join('=')
+                      }
+                      set('env', env)
+                    }} />
+                </label>
+                <div class="field"><span class="flabel">Working directory</span>
+                  <div class="field-row" style={{ alignItems: 'center', gap: '8px' }}>
+                    <input class="input mono" value={stdio.cwd} placeholder="~" style={{ flex: 1 }} autocapitalize="off" spellcheck={false} onInput={(e) => set('cwd', (e.target as HTMLInputElement).value)} />
+                    <button type="button" class="btn small" style={{ flex: 'none' }} onClick={() => setDirPicker(true)}>Browse</button>
+                  </div>
+                </div>
+                {!isNew && (
+                  <div class="field">
+                    <button type="button" class="btn small" disabled={testing} onClick={test}>{testing ? <Spark size={16} /> : <IconBolt width={16} height={16} />} Test connection</button>
+                    {tested && <span class={`fhint ${tested.ok ? '' : 'err'}`}>{tested.ok ? `Connected: ${tested.info?.title || tested.info?.name || 'agent'}${tested.info?.version ? ` ${tested.info.version}` : ''}` : tested.error}</span>}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {acpLike && (
+            <>
               {options.length > 0 && <>
                 <div class="group-title">Defaults for new chats</div>
                 <div class="group">
                   {options.map((o) => {
-                    const defaults = acp.config_defaults || {}
+                    const defaults = acpLike.config_defaults || {}
                     return (
                       <div key={o.id} class="field"><span class="flabel">{o.name}</span>
                         <div class="chips">
@@ -204,7 +257,7 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
                   })}
                 </div>
               </>}
-              {!options.length && acp.config_defaults && Object.keys(acp.config_defaults).length > 0 && <p class="fhint" style={{ padding: '10px 4px 0' }}>Defaults set: {Object.entries(acp.config_defaults).map(([k, v]) => `${k} = ${v}`).join(', ')}. Test the connection to change them.</p>}
+              {!options.length && acpLike.config_defaults && Object.keys(acpLike.config_defaults).length > 0 && <p class="fhint" style={{ padding: '10px 4px 0' }}>Defaults set: {Object.entries(acpLike.config_defaults).map(([k, v]) => `${k} = ${v}`).join(', ')}. Test the connection to change them.</p>}
             </>
           )}
 
@@ -233,9 +286,9 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
                     }} />
                 </label>
                 <div class="field"><span class="flabel">Working directory</span>
-                  <div class="field-row">
+                  <div class="field-row" style={{ alignItems: 'center', gap: '8px' }}>
                     <input class="input mono" value={codex.cwd} readonly placeholder="~" style={{ flex: 1 }} />
-                    <button type="button" class="btn small" onClick={() => setDirPicker(true)}>Browse</button>
+                    <button type="button" class="btn small" style={{ flex: 'none' }} onClick={() => setDirPicker(true)}>Browse</button>
                   </div>
                 </div>
               </div>
@@ -285,15 +338,23 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
           <div class="group-title">Collaboration</div>
           <div class="group">
             <div class="row">
-              <span class="label">Available as a subagent<span class="hint">Claude agents with the collaboration tools turned on can hand tasks to this agent.</span></span>
-              <Switch on={!!a.as_subagent} onChange={(v) => set('as_subagent', v)} label="Available as a subagent" />
+              <span class="label">Reachable by other agents<span class="hint">Agents with Collaboration on can message this one with agent_message.</span></span>
+              <Switch on={!!a.reachable} onChange={(v) => set('reachable', v)} label="Reachable by other agents" />
+            </div>
+            <div class="row">
+              <span class="label">Collaboration tools<span class="hint">Give this agent agents_list and agent_message over an HTTP MCP server, so it can message other agents. Needs built-in tools and Collaboration on in Settings. ACP agents must support HTTP MCP.</span></span>
+              <Switch on={!!a.builtin_tools} onChange={(v) => set('builtin_tools', v)} label="Collaboration tools" />
+            </div>
+            <div class="row">
+              <span class="label">Add date and time<span class="hint">Prefix every message the agent gets with [system] and the current date and time.</span></span>
+              <Switch on={!!a.timestamp} onChange={(v) => set('timestamp', v)} label="Add date and time" />
             </div>
           </div>
 
           {!isNew && <button class="btn danger block" style={{ marginTop: '28px' }} onClick={remove}><IconTrash width={18} height={18} /> Delete agent</button>}
         </div>
       </div>
-      {codex && <DirPicker open={dirPicker} onClose={() => setDirPicker(false)} onPick={(p) => { set('cwd', p); setDirPicker(false) }} />}
+      {(codex || stdio) && <DirPicker open={dirPicker} onClose={() => setDirPicker(false)} onPick={(p) => { set('cwd', p); setDirPicker(false) }} />}
     </div>
   )
 }

@@ -2,12 +2,12 @@
 import re
 from typing import Any, Literal
 import tomlkit
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import model_validator, BaseModel, ConfigDict, Field, field_validator
 from ..paths import atomic_write
 from ..tomlstore import TomlFile
 
 DEFAULT_PROMPT = '''# Message channel
-The user is talking to you through a chat app ({channel}), usually from a phone. Messages from the channel start with "[via {channel}]".
+The user is talking to you through a chat app ({channel}), usually from a phone. Messages from the channel start with "[system] Via {channel}". Lines starting with [system] are added by the system, not typed by the user.
 - Keep replies short and readable on a small screen. Markdown is converted, but avoid wide tables.
 - Files the user sends are saved locally; their paths are given in the message.
 - To send a file back, put a tag on its own line: <send-file path="/absolute/path/to/file"/>
@@ -16,6 +16,13 @@ The user is talking to you through a chat app ({channel}), usually from a phone.
 
 class ChannelConfig(BaseModel):
     model_config = ConfigDict(extra='forbid')
+
+    @model_validator(mode='before')
+    @classmethod
+    def removed_fields(cls, value):
+        # timestamp moved to the agent settings
+        return {k: v for k, v in value.items() if k != 'timestamp'} if isinstance(value, dict) else value
+
     id: str = Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,39}$')
     name: str = ''
     type: str = 'telegram'
@@ -27,7 +34,6 @@ class ChannelConfig(BaseModel):
     stream: bool = False
     show_thinking: bool = False
     show_tools: bool = False
-    timestamp: bool = False       # prefix incoming messages with "[system] <local date time>"
     settings: dict[str, Any] = Field(default_factory=dict)  # type specific (telegram: token, proxy)
 
     @field_validator('allow_from', mode='before')
@@ -51,7 +57,7 @@ class ChannelsConfig(BaseModel):
 
 TEMPLATE = '''# Message channels (Telegram bots) that talk to a Claude agent or Chat assistant session.
 # [[channels]] id, name, type, enabled, target_kind (agent | assistant), target_id, session_id, allow_from, stream,
-# show_thinking, show_tools, timestamp, and a [channels.settings] table for the type
+# show_thinking, show_tools, and a [channels.settings] table for the type
 # (telegram: token, proxy).
 # [prompts] maps "<target_kind>:<target_id>" to the prompt injected into bound sessions ("" = built-in).
 '''

@@ -36,7 +36,7 @@ handoff note to a capable colleague who knows nothing about the work:
 3. Current state: what is already done, what was tried, what is pending and why it waits.
 4. Concrete steps and decision rules: if X then do Y; if Z or anything unexpected, notify the user instead of guessing.
 5. How to finish: how to report to the user (and through which channel), and whether to cancel this wake
-   (wake_cancel) or schedule another one.
+   (wake_cancel), adjust it (wake_edit) or schedule another one.
 Put long context in a file and reference its absolute path. A recurring wake runs the same prompt every time: make it
 idempotent, check the current state first, and keep cross-run state in files. Never write "continue what we were
 doing" or anything else that relies on this conversation. Use a wake when a model has to think again later; use the
@@ -45,7 +45,7 @@ autotask CLI when a script just needs to run on a schedule.'''
 DEFAULT_WAKE_HEADER = ('[Wake-up] This session was started automatically by wake task #{task_id} "{title}" '
     '(run {run}{max_runs}). It is {now}. You have no memory of the session that scheduled it '
     '(source session: {source_session_id}); everything you know is below. Use history_read on the source '
-    'session if you need more context. Use wake_list / wake_cancel to manage this wake.')
+    'session if you need more context. Use wake_list / wake_edit / wake_cancel to manage this wake.')
 
 DEFAULT_GENUI_PROMPT = '''# Visual and interactive replies
 The chat renders some fenced blocks as UI. Use them when showing beats telling; use plain Markdown otherwise,
@@ -128,10 +128,14 @@ def claude_code_defaults():
 EFFORT_VALUES = ('low', 'medium', 'high', 'xhigh', 'max')
 THINKING_VALUES = ('adaptive', 'enabled', 'disabled')
 BUILTIN_DEFAULTS = dict(enabled=False, history=True, collab=True, channels=True, wake=True)
-BUILTIN_TEXTS = ('wake_guide', 'wake_header')   # string keys of [builtin_mcp]; '' = built-in text
+BUILTIN_TEXTS = ('wake_guide', 'wake_header', 'mcp_url')   # string keys of [builtin_mcp]; '' = built-in text
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+def stamp():
+    """The "[system] <local date time>" prefix of agents with `timestamp` on."""
+    return datetime.now().astimezone().strftime('[system] %Y-%m-%d %H:%M:%S %a %Z\n')
 
 class ServerConfig(BaseModel):
     model_config = ConfigDict(extra='ignore')
@@ -240,7 +244,8 @@ class AgentSettings(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     mcp_servers: dict[str, Any] = Field(default_factory=dict)
     builtin_mcp: dict[Literal['enabled','history','collab','channels','wake'], StrictBool] = Field(default_factory=dict)
-    as_subagent: StrictBool = False
+    reachable: StrictBool = False   # other agents may message it with agent_message
+    timestamp: StrictBool = False   # prefix every user message the model sees with "[system] <local date time>"
     agents: dict[str, dict[str, Any]] = Field(default_factory=dict)
     enable_file_checkpointing: bool = True
     file_output: StrictBool = True
@@ -386,7 +391,7 @@ class Config(BaseModel):
         if any(key in value and type(value[key]) is not bool for key in BUILTIN_DEFAULTS):
             raise ValueError('builtin_mcp switches must be booleans')
         if any(key in value and type(value[key]) is not str for key in BUILTIN_TEXTS):
-            raise ValueError('builtin_mcp wake_guide and wake_header must be strings')
+            raise ValueError('builtin_mcp wake_guide, wake_header and mcp_url must be strings')
         return {**BUILTIN_DEFAULTS, **value} if not value or value.keys() & {*BUILTIN_DEFAULTS, *BUILTIN_TEXTS} else value
 
 DEFAULT_CORE = '''# next-agent core settings: login, external API, and the Claude CLI shared by Agents and Workflow
@@ -429,6 +434,7 @@ artifacts = true            # show conversation artifacts in the client
 # wake = true
 # wake_guide = ""            # empty = built-in wake-up guidance
 # wake_header = ""           # empty = built-in header of woken sessions
+# mcp_url = ""               # base URL More Agents use for the built-in tools; empty = loopback on the server port
 
 [[agents]]
 id = "claude"

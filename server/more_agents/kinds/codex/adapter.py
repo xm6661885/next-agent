@@ -1,6 +1,8 @@
 """Native Codex thread lifecycle, settings and interactive requests."""
 import asyncio
 import json
+import os
+from pathlib import Path
 from ....paths import atomic_write
 from ..base import TurnEnded, TurnError
 from .process import CodexProcess, CodexRpcError
@@ -134,6 +136,8 @@ class CodexAdapter:
         if self.model: params['model'] = self.model
         if self.effort: params['config']['model_reasoning_effort'] = self.effort
         if agent.instructions: params['developerInstructions'] = agent.instructions
+        servers = self.mcp_servers()
+        if servers: params['config']['mcp_servers'] = servers
         response = None
         if r.session['remote_id']:
             try: response = await self.process.request('thread/resume', dict(threadId=r.session['remote_id'], excludeTurns=True, **params))
@@ -146,6 +150,20 @@ class CodexAdapter:
         r.session_changed(remote_id=response['thread']['id'])
         self.model, self.effort = response['model'], response.get('reasoningEffort') or ''
         self.options()
+
+    def mcp_servers(self):
+        """Per-thread mcp_servers with the built-in tools. Codex replaces the whole table, so the user's
+        servers from ~/.codex/config.toml are carried over."""
+        builtin = self.runtime.manager.core.modules.get('builtin')
+        config = builtin.http.config_for(self.runtime.session) if builtin else None
+        if not config: return None
+        try:
+            import tomllib
+            home = Path(self.runtime.manager.agent(self.runtime.session['agent_id']).env.get('CODEX_HOME') or os.environ.get('CODEX_HOME') or Path.home()/'.codex')
+            servers = dict(tomllib.loads((home/'config.toml').read_text()).get('mcp_servers') or {})
+        except (OSError, ValueError): servers = {}
+        servers[config['name']] = dict(url=config['url'], http_headers={'Authorization': 'Bearer '+config['token']}, startup_timeout_sec=10)
+        return servers
 
     def input(self, text, attachments):
         files = [f"Attached file: {a['path']}" for a in attachments if not a['is_image']]

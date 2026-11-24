@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 from .config import Agent, MoreAgentsConfig
 from .runtime import SessionRuntime
-from .kinds.acp.adapter import AcpKind
+from .kinds.acp.adapter import AcpKind, AcpStdioKind
 from .kinds.codex.adapter import CodexKind
 
 class MoreAgentsManager:
@@ -17,7 +17,7 @@ class MoreAgentsManager:
         self.core, self.config, self.store = core, config, store
         self.runtimes = {}
         self.info = {}
-        self.registry = {'acp': AcpKind(self), 'codex': CodexKind(self)}
+        self.registry = {'acp': AcpKind(self), 'acp_stdio': AcpStdioKind(self), 'codex': CodexKind(self)}
 
     async def startup(self):
         for sid in self.store.sessions: self.session_state(sid)
@@ -73,7 +73,8 @@ class MoreAgentsManager:
     def kind(self, name): return self.registry[name]
 
     def kinds(self):
-        return [dict(kind='acp', name='ACP', description='Remote ACP endpoint over TCP'),
+        return [dict(kind='acp', name='ACP (HTTP)', description='Remote ACP endpoint over TCP'),
+                dict(kind='acp_stdio', name='ACP (stdio)', description='Local ACP agent over stdio subprocess'),
                 dict(kind='codex', name='Codex', description='Native Codex app-server')]
 
     def sessions(self): return [self.view(sid) for sid in self.store.sessions]
@@ -109,7 +110,7 @@ class MoreAgentsManager:
         agent = self.agent(aid)
         cwd = agent.cwd if cwd is None else cwd
         if not isinstance(cwd, str) or not cwd.strip(): raise HTTPException(400, 'cwd must be a non-empty path')
-        if agent.kind == 'codex':
+        if self.kind(agent.kind).capabilities.get('local_cwd'):
             try: path = Path(cwd).expanduser().resolve()
             except (OSError, RuntimeError, ValueError) as exc: raise HTTPException(400, 'cwd must be an existing directory') from exc
             if not path.is_dir(): raise HTTPException(400, 'cwd must be an existing directory')
@@ -149,8 +150,12 @@ class MoreAgentsManager:
     async def set_mode(self, sid, id):
         await self.runtime(sid).submit('set_mode', dict(mode_id=id))
 
-    async def send(self, session_id, prompt):
-        self.runtime(session_id).enqueue(prompt)
+    def can_steer(self, aid):
+        return bool(self.kind(self.agent(aid).kind).capabilities.get('steer'))
+
+    async def send(self, session_id, prompt, now=False):
+        """Queue a message; `now` interrupts the running turn so it goes next. Returns the turn future."""
+        return self.runtime(session_id).enqueue(prompt, now=now)
 
     async def stop(self, session_id):
         await self.runtime(session_id).submit('interrupt')

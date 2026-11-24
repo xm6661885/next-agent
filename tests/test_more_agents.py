@@ -34,7 +34,7 @@ async def codex(tmp_path, monkeypatch):
     manager = core.modules['more_agents']
     logfile = tmp_path/'rpc.jsonl'
     await manager.create_agent(dict(kind='codex',id='native',name='Native',command=sys.executable,args=[str(script)],
-                                    env={'FAKE_LOG':str(logfile)},cwd=str(tmp_path),as_subagent=True))
+                                    env={'FAKE_LOG':str(logfile)},cwd=str(tmp_path),reachable=True))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://testserver',cookies={COOKIE:core.auth.token()}) as client:
         yield SimpleNamespace(manager=manager, core=core, http=client, launches=launches, log=lambda: [json.loads(l) for l in logfile.read_text().splitlines()], cwd=str(tmp_path))
     await manager.close()

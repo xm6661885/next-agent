@@ -24,7 +24,7 @@ class Groups(BaseModel):
 
 
 class Command(BaseModel):
-    type: Literal['resume', 'ping', 'send', 'cancel_queued', 'interrupt', 'permission_reply', 'question_reply', 'connect', 'set_config', 'set_mode']
+    type: Literal['resume', 'ping', 'send', 'cancel_queued', 'send_now', 'interrupt', 'permission_reply', 'question_reply', 'connect', 'set_config', 'set_mode']
     seq: int | None = Field(default=None, ge=0)
     req_id: str | int | None = None
     client_id: str | None = None
@@ -108,7 +108,7 @@ async def session_socket(ws, sid, core, manager):
                     runtime.reply_question(message.id, message.answers)
                 else:
                     payload = None
-                    if typ=='cancel_queued':
+                    if typ in ('cancel_queued', 'send_now'):
                         if not message.id: raise ValueError('id is required')
                         payload = message.id
                     elif typ=='set_config':

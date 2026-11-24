@@ -36,7 +36,6 @@ allow_from = ["12345"]   # sender ids; "*" = everyone; empty = nobody (the bot a
 stream = false           # edit one message while the turn runs instead of "typing" + final reply
 show_thinking = false
 show_tools = false
-timestamp = false   # prefix incoming messages with "[system] YYYY-MM-DD HH:MM:SS Day TZ"
 [channels.settings]      # per type; telegram: token, proxy
 token = "123:ABC"
 proxy = "http://127.0.0.1:7890"
@@ -51,7 +50,11 @@ fields apply live. Any change asks live CLIs to reconfigure (the prompt and tool
 
 ## Behaviour
 - Inbound text, photos, documents, voice, audio and video (Telegram download limit 20 MB; albums are merged) become one
-  user message. Files are stored as session uploads. The model sees `[via Telegram] ` before the text.
+  user message. Files are stored as session uploads. The model sees `[system] Via Telegram:\n` before the text (the time
+  prefix is the agent's `timestamp` setting). Messages other sessions sent to the chat with `channel_send` since then are
+  kept in `state.json` (`outbox`, at most 20, 2000 chars each, 8000 in total, older ones counted as omitted) and put in
+  front of the next message that goes to the bound session, as `[system]` lines naming the agent, session title and
+  session_id. A reply in a thread to such a message goes to that session instead and leaves the outbox alone.
   A message while a turn runs is steering, same as typing in the web chat.
 - A reply (the chat app's reply feature) to a message sent by `channel_send` goes to the session that sent it;
   everything else goes to the bound session.
@@ -71,7 +74,7 @@ fields apply live. Any change asks live CLIs to reconfigure (the prompt and tool
   `/effort` Chat efforts (session overrides). Chat cannot steer, so a message that arrives while a reply runs is queued
   and sent when it ends (several queued messages are joined with blank lines). Files become Chat session uploads
   (images, or UTF-8 text when the assistant's files are on; other files are refused with a notice). The
-  `[via <type>]` prefix is part of the stored Chat message text. Chat sessions created by a channel have
+  `[system] Via <type>:` prefix is part of the stored Chat message text. Chat sessions created by a channel have
   `origin = "channel"`.
 
 ## REST (auth required)

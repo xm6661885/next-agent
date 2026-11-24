@@ -19,6 +19,9 @@ HELP = ('Messages go to the bound session. Commands:\n/new - start a new session
         '/stop - stop the current turn\nReply to a message sent by another session to talk to that session.')
 MODULES = {'agent': 'agents', 'assistant': 'chat'}
 MAP_LIMIT = 500
+OUTBOX_ITEM = 2000    # chars kept per message other sessions sent to a chat
+OUTBOX_KEEP = 20      # messages kept per channel until the bound session sees them
+OUTBOX_TOTAL = 8000   # chars injected at most; older ones are summarized as a count
 
 
 class ChannelService:
@@ -144,6 +147,41 @@ class ChannelService:
         while len(mapping) > MAP_LIMIT: mapping.pop(next(iter(mapping)))
         self.save_state()
 
+    def note_outbox(self, channel, caller, title, chat, text, files):
+        """Remember a message another session sent, so the bound session sees it with the next incoming message."""
+        if caller['session_id'] == channel.session_id: return
+        box = self.state.setdefault(channel.id, {}).setdefault('outbox', [])
+        body = text if len(text) <= OUTBOX_ITEM else text[:OUTBOX_ITEM] + f'... [truncated {len(text) - OUTBOX_ITEM} chars]'
+        box.append(dict(ts=datetime.now().astimezone().strftime('%Y-%m-%d %H:%M'), agent=self.agent_name(caller['agent_id']),
+                        title=title, session_id=caller['session_id'], chat=chat, text=body, files=[Path(f).name for f in files]))
+        dropped = max(0, len(box) - OUTBOX_KEEP)
+        if dropped:
+            del box[:dropped]
+            self.state[channel.id]['outbox_dropped'] = self.state[channel.id].get('outbox_dropped', 0) + dropped
+        self.save_state()
+
+    def take_outbox(self, cid, sid):
+        """The [system] block for the bound session `sid` about messages others sent meanwhile; clears them."""
+        entry = self.state.get(cid, {})
+        channel = next((c for c in self.channels() if c.id == cid), None)
+        box = entry.get('outbox') or []
+        if not box or channel is None or channel.session_id != sid: return ''
+        dropped = entry.pop('outbox_dropped', 0)
+        blocks, used = [], 0
+        for m in reversed(box):
+            files = f"\n(files: {', '.join(m['files'])})" if m['files'] else ''
+            block = (f"[system] {m['ts']} from agent {m['agent']}, session \"{m['title']}\" (session_id {m['session_id']}):\n"
+                     f"{m['text']}{files}")
+            if blocks and used + len(block) > OUTBOX_TOTAL: break
+            blocks.insert(0, block); used += len(block)
+        dropped += len(box) - len(blocks)
+        entry['outbox'] = []
+        self.save_state()
+        head = ('[system] Since your last reply, other sessions sent these messages to this chat with the channel_send tool. '
+                'The user saw them; their reply below may refer to them.\n')
+        if dropped: head += f'[system] {dropped} earlier message(s) were omitted.\n'
+        return head + '\n\n'.join(blocks) + '\n\n'
+
     def last_chat(self, channel):
         return self.state.get(channel.id, {}).get('last_chat') or next((u for u in channel.allow_from if u != '*'), '')
 
@@ -215,8 +253,7 @@ class ChannelService:
                 finally: Path(path).unlink(missing_ok=True)
             if not incoming.text and not uploads: return
             label = KINDS[kind.config.type].label
-            prefix = f'[via {label}] '
-            if kind.config.timestamp: prefix = datetime.now().astimezone().strftime('[system] %Y-%m-%d %H:%M:%S %a %Z ') + prefix
+            prefix = ('' if thread else self.take_outbox(kind.id, sid)) + f'[system] Via {label}:\n'
             if claude: iid = self.bridge.deliver(sid, incoming.text, uploads, prefix=prefix)
             else: iid = self.bridge.deliver_chat(sid, incoming.text, uploads, prefix=prefix)
             relay = self.relays.get(sid)
@@ -325,6 +362,7 @@ class ChannelService:
                                              else render.markdown(chunk), head + chunk))
         for path in files: sent.append(await kind.send_file(chat, path))
         self.remember(kind, sent, caller['session_id'])
+        self.note_outbox(channel, caller, session.get('title') or 'New conversation', chat, text, files)
         return {'channel_id': channel.id, 'chat_id': chat, 'messages': len(sent)}
 
     # Config edits

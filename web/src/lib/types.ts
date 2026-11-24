@@ -57,7 +57,8 @@ export interface Agent {
   override_groups: OverrideGroup[]
   extra_args: Record<string, string | null>
   builtin_mcp: Partial<BuiltinSwitches>
-  as_subagent: boolean
+  reachable: boolean
+  timestamp: boolean
   created_at: string
   order: number
   status?: AgentStatus
@@ -307,7 +308,7 @@ export interface ConfigForm {
   default_file_output_prompt: string
   default_genui_prompt: string
   default_genui_widgets: Record<string, string>
-  builtin_mcp: BuiltinSwitches & { wake_guide: string; wake_header: string }
+  builtin_mcp: BuiltinSwitches & { wake_guide: string; wake_header: string; mcp_url: string }
   default_wake_guide: string
   default_wake_header: string
   titles: { enabled: boolean; base_url: string; api_key: string; model: string; prompt: string }

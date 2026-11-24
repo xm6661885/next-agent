@@ -9,13 +9,15 @@ def now(): return datetime.now(timezone.utc).isoformat()
 
 class AgentCommon(BaseModel):
     id: str = Field(pattern=r'^[a-z0-9-]{1,40}$')
-    kind: Literal['acp', 'codex']
+    kind: Literal['acp', 'acp_stdio', 'codex']
     name: str = Field(min_length=1)
     avatar: str = 'crab:blue'
     description: str = ''
     group: str = ''
     order: int = 0
-    as_subagent: bool = False
+    reachable: bool = False
+    timestamp: bool = False
+    builtin_tools: bool = False   # give sessions the built-in collaboration tools over HTTP MCP
     created_at: str = Field(default_factory=now)
     cwd: str
 
@@ -48,7 +50,20 @@ class CodexAgent(AgentCommon):
         if any('\x00' in k or '\x00' in v or '=' in k for k, v in value.items()): raise ValueError('Invalid environment')
         return value
 
-Agent = Annotated[AcpAgent | CodexAgent, Field(discriminator='kind')]
+class AcpStdioAgent(AgentCommon):
+    kind: Literal['acp_stdio'] = 'acp_stdio'
+    command: str = Field(min_length=1)
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    cwd: str = '~'
+    config_defaults: dict[str, str] = Field(default_factory=dict)
+    @field_validator('env')
+    @classmethod
+    def env_values(cls, value):
+        if any('\x00' in k or '\x00' in v or '=' in k for k, v in value.items()): raise ValueError('Invalid environment')
+        return value
+
+Agent = Annotated[AcpAgent | AcpStdioAgent | CodexAgent, Field(discriminator='kind')]
 
 class MoreAgentsServer(BaseModel):
     idle_timeout_min: float = Field(default=10, ge=0, allow_inf_nan=False)

@@ -214,7 +214,7 @@ async def test_acp_delegation_and_unavailable(app):
     acp.start_turn.assert_called_once_with('agent','Prompt',**kwargs,model='',effort='',on_session=None)
     await bridge.send('more_agents','acp-session','More')
     await bridge.stop('more_agents','acp-session')
-    acp.send.assert_awaited_once_with('acp-session','More')
+    acp.send.assert_awaited_once_with('acp-session','More',now=False)
     acp.stop.assert_awaited_once_with('acp-session')
     assert bridge.view('more_agents','acp-session')=={'id':'acp-session'}
     assert bridge.items('more_agents','acp-session')==[{'kind':'text'}]

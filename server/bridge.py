@@ -88,8 +88,9 @@ class AgentBridge:
         chat=[row(a,'/api/chat/assistants/{}/avatar') for a in self.chat().assistants()] if 'chat' in self.core.modules else []
         return {'agent':agents,'more_agent':more,'assistant':chat}
 
-    async def send(self, module, session_id, prompt):
-        if module=='more_agents': return await self.more().send(session_id,prompt)
+    async def send(self, module, session_id, prompt, interrupt=False):
+        """Claude sessions take it as steering when running. More Agents queue it; `interrupt` makes it go next."""
+        if module=='more_agents': return await self.more().send(session_id,prompt,now=interrupt)
         if module=='chat': return self.chat().runtime(session_id).deliver(prompt)
         if module!='agents': raise ValueError('Unknown module')
         self.manager.send(session_id,prompt)

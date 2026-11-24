@@ -74,7 +74,7 @@ class Peer:
             if text=='rpc-error':
                 await self.write(writer, {'id': message['id'], 'error': {'code': -32602, 'message': 'bad prompt'}})
                 return
-            if text=='hold':
+            if text.endswith('hold'):
                 await self.cancelled[sid].wait()
             else:
                 await self.update(writer, sid, 'agent_message_chunk', content={'type': 'text', 'text': 'Hello '})
@@ -601,3 +601,152 @@ async def test_session_cwd_is_fixed_and_launch_choices_use_categories(acp):
     assert all(c['configId']!='effort' for c in choices)
     assert m.view(sid)['cwd']=='C:\\remote\\project'
     with pytest.raises(HTTPException): m.create_session('phone',cwd=' ')
+
+
+async def test_send_now_interrupts_and_runs_queued_next(acp):
+    m = acp.manager
+    await m.patch_agent('phone', {'timestamp': True})
+    sid = m.create_session('phone', cwd='/')['id']
+    runtime = m.runtime(sid)
+    first = runtime.enqueue('hold')
+    await until(lambda: m.view(sid)['state']=='running')
+    later = runtime.enqueue('Later')
+    urgent = runtime.enqueue('Urgent')
+    await until(lambda: len(runtime.queued)==2)
+    item = next(i for i in runtime.items.items if i.get('text')=='Urgent')
+    await runtime.submit('send_now', item['id'])
+    assert (await asyncio.wait_for(first, 3))['stop_reason']=='cancelled'
+    assert (await asyncio.wait_for(urgent, 3))['text'].endswith('UrgentDone')
+    await asyncio.wait_for(later, 3)
+    prompts = [next(b['text'] for b in r['params']['prompt'] if b['type']=='text') for r in acp.peer.requests if r['method']=='session/prompt']
+    assert [p.split('\n', 1)[1] for p in prompts]==['hold', 'Urgent', 'Later'] and all(p.startswith('[system] 20') for p in prompts)
+    with pytest.raises(ValueError): await runtime.submit('send_now', item['id'])
+
+
+FAKE_STDIO_ACP = r"""
+import json, os, sys
+
+sessions = set()
+serial = 0
+OPTS = [
+    {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default-model",
+     "options": [{"value": "default-model", "name": "Default"}, {"value": "flash", "name": "Flash"}]},
+    {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+     "options": [{"value": "default", "name": "Default"}, {"value": "auto", "name": "Auto"}]},
+]
+MODES = {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "auto", "name": "Auto"}]}
+
+def send(obj):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
+    sys.stdout.flush()
+
+if os.environ.get("FAIL_STDERR"):
+    sys.stderr.write("fatal startup error\n")
+    sys.stderr.flush()
+    sys.exit(2)
+
+sys.stderr.write("stdio acp ready\n")
+sys.stderr.flush()
+
+current_opts = [dict(o) for o in OPTS]
+for raw in sys.stdin:
+    m = json.loads(raw)
+    if "method" not in m:
+        continue
+    method, params = m["method"], m.get("params", {})
+    if method == "initialize":
+        send({"id": m["id"], "result": {
+            "protocolVersion": 1,
+            "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True, "embeddedContext": True}},
+            "agentInfo": {"name": "fake-stdio", "version": "1.0"},
+        }})
+    elif method == "session/new":
+        serial += 1
+        sid = f"stdio-{serial}"
+        sessions.add(sid)
+        send({"id": m["id"], "result": {"sessionId": sid, "modes": MODES, "configOptions": OPTS}})
+    elif method == "session/load":
+        sid = params["sessionId"]
+        send({"method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "REPLAY"}}}})
+        send({"id": m["id"], "result": {"sessionId": sid, "modes": MODES, "configOptions": OPTS}})
+    elif method == "session/set_config_option":
+        cid, val = params["configId"], params["value"]
+        current_opts = [{**o, "currentValue": val} if o["id"] == cid else o for o in current_opts]
+        send({"id": m["id"], "result": {"configOptions": current_opts}})
+    elif method == "session/set_mode":
+        current_opts = [{**o, "currentValue": params["modeId"]} if o["id"] == "mode" else o for o in current_opts]
+        send({"id": m["id"], "result": {}})
+    elif method == "session/prompt":
+        sid = params["sessionId"]
+        model_val = next(o["currentValue"] for o in current_opts if o["id"] == "model")
+        mode_val = next(o["currentValue"] for o in current_opts if o["id"] == "mode")
+        send({"method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "usage_update", "used": 123, "size": 1000}}})
+        send({"method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"{model_val}:{mode_val}:{os.environ.get('TEST_TAG','')}"}}}})
+        send({"id": m["id"], "result": {"stopReason": "end_turn", "usage": {"inputTokens": 10, "cachedReadTokens": 2, "outputTokens": 5, "thoughtTokens": 3}}})
+    elif method == "session/cancel":
+        pass
+    elif "id" in m:
+        send({"id": m["id"], "error": {"code": -32601, "message": "Method not found"}})
+"""
+
+
+async def test_acp_stdio_lifecycle_usage_restore_and_reaper(tmp_path, monkeypatch):
+    import sys
+    script = tmp_path / "fake_stdio_acp.py"
+    script.write_text(FAKE_STDIO_ACP)
+    app, core, events = make_app(tmp_path)
+    m = core.modules["more_agents"]
+    await core.start()
+    try:
+        assert any(k["kind"] == "acp_stdio" for k in m.kinds())
+        agent = await m.create_agent({
+            "kind": "acp_stdio", "id": "local-acp", "name": "Local ACP",
+            "command": sys.executable, "args": [str(script)], "env": {"TEST_TAG": "ok"},
+            "cwd": str(tmp_path), "config_defaults": {"model": "flash"},
+        })
+        assert agent["capabilities"] == {"images": True, "steer": False, "modes": True, "local_cwd": True, "keepalive": False}
+
+        with pytest.raises(HTTPException): m.create_session("local-acp", cwd=str(tmp_path / "missing"))
+
+        tested = await m.test("local-acp")
+        assert tested["ok"], tested
+        assert tested["info"]["name"] == "fake-stdio" and len(tested["config_options"]) == 2
+
+        sid = m.create_session("local-acp")["id"]
+        await m.prepare(sid)
+        assert m.view(sid)["config_options"][0]["currentValue"] == "flash"
+        await m.set_mode(sid, "auto")
+        assert m.view(sid)["modes"]["currentModeId"] == "auto"
+
+        res = await m.run_turn("local-acp", "hi", session_id=sid)
+        assert res["text"] == "flash:auto:ok" and not res["is_error"]
+        assert m.view(sid)["context"] == {"used": 123, "max": 1000}
+        assert m.items(sid)[-1]["usage"] == {"input": 10, "cached_input": 2, "output": 5, "reasoning": 3}
+
+        await m.sleep(sid)
+        assert m.view(sid)["state"] == "offline"
+        res2 = await m.run_turn("local-acp", "again", session_id=sid)
+        assert res2["text"] == "flash:auto:ok"
+        assert "REPLAY" not in json.dumps(m.items(sid))
+
+        runtime = m.runtime(sid)
+        runtime.last_activity = time.monotonic() - 1000
+        import server.more_agents.manager as module
+        original = asyncio.sleep
+        async def tick(seconds): await original(.005)
+        monkeypatch.setattr(module, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": tick}))
+        m.config.data.server.idle_timeout_min = 1
+        task = asyncio.create_task(m.reaper())
+        await until(lambda: runtime.state == "offline")
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+        await m.create_agent({
+            "kind": "acp_stdio", "id": "broken", "name": "Broken",
+            "command": sys.executable, "args": [str(script)], "env": {"FAIL_STDERR": "1"},
+            "cwd": str(tmp_path),
+        })
+        bad = await m.test("broken")
+        assert bad["ok"] is False and "fatal startup error" in bad["error"]
+    finally:
+        await core.stop()

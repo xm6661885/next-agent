@@ -208,7 +208,7 @@ function SortList({ items, onChange }: { items: MoreAgent[]; onChange: (l: MoreA
           <MoreAgentAvatar a={a} size={40} />
           <div class="sort-name">
             <div class="n">{a.name}</div>
-            <div class="p">{a.kind === 'acp' ? a.cwd : shortPath(a.cwd)}</div>
+            <div class="p">{a.capabilities?.local_cwd ? shortPath(a.cwd) : a.cwd}</div>
           </div>
           <button type="button" class="sort-handle" aria-label={`Move ${a.name}. Use the up and down arrow keys.`}
             onPointerDown={(e) => onDown(e, i)} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
@@ -306,7 +306,7 @@ function MoreAgentCard({ agent, index }: { agent: MoreAgent; index: number }) {
 
   const openFolder = async (e: Event) => {
     e.stopPropagation()
-    if (agent.kind === 'codex') {
+    if (agent.capabilities?.local_cwd) {
       setDirPicking(true)
     } else {
       const cwd = await promptDialog({ title: 'Open folder', value: agent.cwd || '/', confirm: 'Start chat' })
@@ -344,8 +344,8 @@ function MoreAgentCard({ agent, index }: { agent: MoreAgent; index: number }) {
   }
   const cancelPress = () => clearTimeout(press.current.timer)
 
-  const kindTag = agent.kind === 'acp' ? 'ACP' : 'Codex'
-  const detailLine = agent.kind === 'acp' ? agent.cwd : `${shortPath(agent.cwd)} · ${agent.model || 'default'}`
+  const kindTag = agent.kind === 'acp' ? 'ACP (HTTP)' : agent.kind === 'acp_stdio' ? 'ACP (stdio)' : 'Codex'
+  const detailLine = agent.kind === 'acp' ? agent.cwd : agent.kind === 'acp_stdio' ? `${shortPath(agent.cwd)} · ${agent.command}` : `${shortPath(agent.cwd)} · ${agent.model || 'default'}`
 
   return (
     <div class="agent-card-wrap rise" style={{ '--i': index + 2 }}>

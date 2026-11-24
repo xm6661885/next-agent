@@ -44,6 +44,8 @@ class Builtin:
         self.core = core
         self.pending = set()
         self.collab = Collab(self)
+        from .http import HttpMcp
+        self.http = HttpMcp(self)
         core.prompts.append(self.prompt_for)
 
     @property
@@ -55,7 +57,6 @@ class Builtin:
         if not switches.get('enabled', False): return ()
         channels = self.core.modules.get('channels')
         return tuple(name for name in ('history', 'collab', 'channels', 'wake') if switches.get(name, True)
-                     and (name!='collab' or session.get('origin')!='subagent')
                      and (name!='channels' or channels is not None and bool(channels.tool_channels(agent.id, session['id'])))
                      and (name!='wake' or 'automations' in self.core.modules))
 
@@ -68,9 +69,9 @@ class Builtin:
     @staticmethod
     def allowed_tools(categories):
         names = {'history': ('history_list', 'history_search', 'history_read'),
-                 'collab': ('agents_list', 'task_create', 'task_status', 'task_send', 'task_stop', 'task_list'),
+                 'collab': ('agents_list', 'agent_message', 'agent_status', 'agent_stop', 'agent_sessions'),
                  'channels': ('channels_list', 'channel_send'),
-                 'wake': ('wake_create', 'wake_list', 'wake_cancel')}
+                 'wake': ('wake_create', 'wake_edit', 'wake_list', 'wake_cancel')}
         return ['mcp__next__'+name for category in categories for name in names[category]]
 
     def servers_for(self, agent, session):
@@ -86,6 +87,22 @@ class Builtin:
                      'wake': lambda c: wake_tools(self, c)}
         tools = [tool for category in categories for tool in factories[category](caller)]
         return {'next': create_sdk_mcp_server('next', tools=tools)}
+
+    def more_tools(self, caller, session):
+        """Tools a More Agents session gets over HTTP: collaboration only, when on globally and for the agent."""
+        switches = self.agents.settings()
+        more = self.core.modules.get('more_agents')
+        try: agent = more.agent(session['agent_id'])
+        except Exception: return []
+        if not (switches.get('enabled') and switches.get('collab', True) and agent.builtin_tools): return []
+        return self.collab.tools(caller)
+
+    def public_url(self):
+        """Base URL More Agents use to reach this server; [builtin_mcp] mcp_url, else loopback on the listen port
+        (IPv6 loopback when the server listens on an IPv6 address, which may not accept IPv4)."""
+        url = (self.agents.settings().get('mcp_url') or '').rstrip('/')
+        server = self.core.claude()
+        return url or (f'http://[::1]:{server.port}' if ':' in server.host else f'http://127.0.0.1:{server.port}')
 
     def agent(self, module, aid):
         if module == 'more_agents': return self.core.modules['more_agents'].agent(aid)
@@ -123,11 +140,11 @@ class Builtin:
                                           parent=parent, model=model, effort=effort)
         return sid, self.background(self.core.bridge.wait_more(sid))
 
-    async def send(self, module, sid, prompt):
+    async def send(self, module, sid, prompt, interrupt=False):
         if module == 'agents':
             await self.core.bridge.send(module, sid, prompt)
             return self.background(self.core.bridge.wait_claude(sid))
-        await self.core.bridge.send('more_agents', sid, prompt)
+        await self.core.bridge.send('more_agents', sid, prompt, interrupt=interrupt)
         return self.background(self.core.bridge.wait_more(sid))
 
     async def close(self):
@@ -141,4 +158,9 @@ def mount(app, core):
     module = Builtin(core)
     core.modules['builtin'] = module
     app.include_router(router(core, module))
+    from .http import PATH
+    from starlette.routing import Route
+    app.router.routes.append(Route(PATH, endpoint=module.http, methods=['GET', 'POST', 'DELETE']))
+    core.on_startup(module.http.start)
+    core.on_shutdown(module.http.stop)
     core.on_shutdown(module.close)

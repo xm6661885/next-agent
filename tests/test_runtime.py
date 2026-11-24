@@ -294,3 +294,19 @@ async def test_set_model_failure_restores_override(app,monkeypatch):
     assert r.session['overrides']['model']=='sonnet'
     assert app.state.index.sessions[sid]['overrides']['model']=='sonnet'
     await app.state.manager.stop(sid)
+
+
+async def test_agent_timestamp_prefixes_model_text_only(app):
+    manager=app.state.manager; sid=app.state.index.create('claude')['id']; r=manager.get_or_create(sid)
+    manager.agent('claude').timestamp=True
+    try:
+        r.emit(r.items.pending_user('hi',[],'c1'))
+        r.submit(('send',{'content':[{'type':'text','text':'hi'}]}))
+        await until(lambda:FakeClaudeSDKClient.instances and FakeClaudeSDKClient.instances[-1].queries)
+        sent=FakeClaudeSDKClient.instances[-1].queries[-1]['message']['content'][0]['text']
+        assert sent.startswith('[system] 20') and sent.endswith('\nhi')
+        assert r.stamped('/compact')=='/compact' and r.stamped([{'type':'image'}])[0]['text'].startswith('[system] ')
+        assert any(i.get('text')=='hi' for i in r.items.items if i['kind']=='user')
+    finally:
+        manager.agent('claude').timestamp=False
+        await manager.shutdown()

@@ -1,6 +1,7 @@
 """Service lifecycle. Script workers live in separate systemd scopes; wake tasks start Claude sessions."""
 import asyncio
 import json
+import os
 import logging
 import sqlite3
 import time
@@ -9,7 +10,7 @@ from ..config import DEFAULT_WAKE_HEADER
 from .config import config_file, resolved, ensure_dirs
 from .db import DB
 from .scheduler import Scheduler, compute_next_run
-from .tasks import CreateTask, create_fields, view, wake_fields
+from .tasks import CreateTask, create_fields, description, view, wake_fields, wake_value
 
 log = logging.getLogger('automations.wake')
 
@@ -154,6 +155,59 @@ class Automations:
         else: self.db.update_task(task_id, enabled=0, next_run_at=None)
         self.emit()
 
+    def update_wake(self, agent_id, task_id, *, title=None, wake=None, timing=None):
+        """Edit a pending/enabled wake. timing: (at, every, cron) from the wake tools, or None to keep the schedule."""
+        task = next((t for t in self.list_wakes(agent_id) if t['id'] == task_id), None)
+        if task is None: raise ValueError('Wake not found for this agent')
+        if task_id in self.wake_running and task['task_kind'] == 'one_off': raise ValueError('Wake is running')
+        fields = {}
+        if title: fields['description'] = description(title)
+        if wake is not None: fields['wake'] = wake_value(wake, self.agent_ids())
+        if timing:
+            at, every, cron = timing
+            if at is not None:
+                fields.update(task_kind='one_off', schedule_type='once', schedule_value=None, scheduled_at=at,
+                              one_off_trigger='scheduled', one_off_state='pending', enabled=1)
+            else:
+                fields.update(task_kind='recurring', schedule_type='cron' if cron else 'interval',
+                              schedule_value=cron or str(every), scheduled_at=None, one_off_trigger=None,
+                              one_off_state=None, enabled=1)
+        self.db.update_task(task_id, **fields)
+        fresh = self.db.get_task(task_id)
+        if timing:
+            self.db.update_task(task_id, next_run_at=compute_next_run(fresh) if fresh['enabled'] else None)
+        self.emit()
+        return view(self.db.get_task(task_id), self.wake_running)
+
+    def prune(self):
+        """Delete finished runs older than log_retention_days and their log files; keeps each task's last run."""
+        days = self.cfg.get('log_retention_days') or 0
+        if days <= 0: return 0
+        paths = self.db.prune_runs(time.time() - days*86400)
+        for path in paths:
+            try: os.unlink(path)
+            except OSError: pass
+        # Log files no run points to any more (deleted tasks, crashes) also go once they are old enough.
+        keep = self.db.log_paths()
+        cutoff = time.time() - days*86400
+        try:
+            with os.scandir(self.cfg['logs_dir']) as entries:
+                for entry in entries:
+                    if entry.is_file() and entry.path not in keep and entry.stat().st_mtime < cutoff:
+                        try: os.unlink(entry.path)
+                        except OSError: pass
+        except OSError: pass
+        if len(paths) > 1000: self.db.vacuum()
+        return len(paths)
+
+    async def pruner(self):
+        while True:
+            try:
+                removed = await asyncio.to_thread(self.prune)
+                if removed: log.info('Pruned %d old automation runs', removed)
+            except Exception: log.exception('Run pruning failed')
+            await asyncio.sleep(3600)
+
     async def changed(self):
         self.cfg.update(resolved(self.config.data, self.core.paths.root))
         ensure_dirs(self.cfg)
@@ -170,4 +224,5 @@ def mount(app, core):
     core.on_startup(manager.startup)
     core.background(config.watch)
     core.background(manager.poll)
+    core.background(manager.pruner)
     core.on_shutdown(manager.shutdown)

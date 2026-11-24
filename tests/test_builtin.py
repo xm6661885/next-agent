@@ -57,10 +57,10 @@ class FakeBridge:
     def items(self, module, sid):
         return self.acp.items(sid) if module=='more_agents' else self.transcripts.get(sid, [])
 
-    async def send(self, module, sid, prompt):
+    async def send(self, module, sid, prompt, interrupt=False):
         self.calls.append(('send', module, sid, prompt))
-        if module=='more_agents': await self.acp.send(sid, prompt)
-        else: self.begin(sid, prompt)
+        if module=='more_agents': await self.acp.send(sid, prompt, now=interrupt)
+        elif self.states.get(sid)!='running': self.begin(sid, prompt)
 
     async def stop(self, module, sid):
         self.calls.append(('stop', module, sid))
@@ -82,12 +82,12 @@ async def builtin(app, monkeypatch):
     core.emit = events.append
     core.bridge = FakeBridge(app)
     config = app.state.config.config
-    config.agents.extend([Agent(id='worker', name='Worker', cwd=str(app.state.paths.root), as_subagent=True),
+    config.agents.extend([Agent(id='worker', name='Worker', cwd=str(app.state.paths.root), reachable=True),
                           Agent(id='private', name='Private', cwd=str(app.state.paths.root))])
-    config.agents[0].as_subagent = True
+    config.agents[0].reachable = True
     config.builtin_mcp['enabled'] = True
     acp = core.modules['more_agents']
-    acp.config.data.agents.append(AcpAgent(id='phone', name='Phone', host='127.0.0.1', port=1, as_subagent=True))
+    acp.config.data.agents.append(AcpAgent(id='phone', name='Phone', host='127.0.0.1', port=1, reachable=True))
     monkeypatch.setattr('server.builtin.create_sdk_mcp_server',
                         lambda name, tools: dict(type='sdk', name=name, instance=object(), tools={t.name: t for t in tools}))
     session = app.state.index.create('claude', 'Caller')
@@ -116,7 +116,7 @@ async def call(tools, name, args=None, error=False):
     ({'enabled': False}, {'enabled': True, 'history': False}, 'ui', ('collab', 'wake')),
     ({}, {'enabled': False}, 'ui', ()),
     ({}, {'history': False, 'collab': False, 'wake': False}, 'ui', ()),
-    ({}, {}, 'subagent', ('history', 'wake')),
+    ({}, {}, 'agent', ('history', 'collab', 'wake')),
     ({}, {}, 'ui', ('history', 'collab', 'wake')),
 ])
 async def test_effective_categories(builtin, global_values, override, origin, expected):
@@ -210,43 +210,53 @@ async def test_history_is_scoped_paged_and_flattened(builtin, monkeypatch, tmp_p
     assert (await call(temp_tools, 'history_read', {'session_id': temp2['id']}))['total']==0
 
 
-async def test_collaboration_lifecycle_ownership_and_recovery(builtin):
+async def test_agent_message_lifecycle_and_permissions(builtin):
     b = builtin
     tools = tools_for(b)
     listed = await call(tools, 'agents_list')
     assert {(a['module'], a['agent_id']) for a in listed}=={('agents', 'worker'), ('more_agents', 'phone')}
     for aid in ('claude', 'private', 'missing'):
-        await call(tools, 'task_create', dict(module='agents', agent_id=aid, prompt='Help'), error=True)
-    task = await call(tools, 'task_create', dict(module='agents', agent_id='worker', prompt='Work', title='Delegate', model='haiku'))
-    tid, sid = task['task_id'], task['session_id']
-    assert task['state']=='running' and task['result'] is None
+        await call(tools, 'agent_message', dict(module='agents', agent_id=aid, text='Help'), error=True)
+    row = await call(tools, 'agent_message', dict(module='agents', agent_id='worker', text='Work', title='Delegate', model='haiku'))
+    sid = row['session_id']
+    assert row['state']=='running' and row['delivered']=='started'
     session = b.bridge.view('agents', sid)
-    assert session['origin']=='subagent' and session['parent']==dict(module='agents', session_id=b.session['id'], task_id=tid)
+    assert session['origin']=='agent' and session['parent']==dict(module='agents', session_id=b.session['id'])
+    prompt = b.bridge.calls[-1][2]
+    assert prompt.startswith('[system] Message from agent ') and f"session_id={b.session['id']}" in prompt and prompt.endswith('Work')
     assert b.bridge.calls[-1][3]['overrides']==dict(model='haiku', effort='')
     stranger = b.app.state.index.create('claude', 'Stranger')
-    await call(tools_for(b, stranger), 'task_status', {'task_id': tid}, error=True)
+    await call(tools_for(b, stranger), 'agent_status', {'module': 'agents', 'session_id': sid}, error=True)
+    await call(tools_for(b, stranger), 'agent_message', dict(module='agents', agent_id='worker', session_id=sid, text='x'), error=True)
     b.bridge.finish(sid, 'A'*4100)
-    await until(lambda: b.module.collab.tasks[tid]['task']['result'])
-    status = await call(tools, 'task_status', {'task_id': tid})
-    assert status['last_text']=='A'*4000 and status['result']['text']=='A'*4100
-    sent = await call(tools, 'task_send', {'task_id': tid, 'prompt': 'Again'})
-    assert sent['result'] is None and b.bridge.calls[-1]==('send', 'agents', sid, 'Again')
-    await call(tools, 'task_stop', {'task_id': tid})
+    status = await call(tools, 'agent_status', {'module': 'agents', 'session_id': sid})
+    assert status['last_text']=='A'*4000 and status['state']=='idle'
+    sent = await call(tools, 'agent_message', dict(module='agents', agent_id='worker', session_id=sid, text='Again'))
+    assert sent['delivered']=='started' and b.bridge.calls[-1][:3]==('send', 'agents', sid)
+    steered = await call(tools, 'agent_message', dict(module='agents', agent_id='worker', session_id=sid, text='More'))
+    assert steered['delivered']=='steered'
+    await call(tools, 'agent_stop', {'module': 'agents', 'session_id': sid})
     assert b.bridge.calls[-1]==('stop', 'agents', sid)
-    await until(lambda: b.module.collab.tasks[tid]['task']['result'])
-    b.module.collab.tasks.clear()
-    status = await call(tools, 'task_status', {'task_id': tid})
-    assert status['last_text']=='Stopped' and status['state']=='idle'
-    assert [t['task_id'] for t in await call(tools, 'task_list')]==[tid]
-    b.bridge.transcripts[sid] = [i for i in b.bridge.transcripts[sid] if i['kind']!='result']
-    b.module.collab.tasks.clear()
-    assert (await call(tools, 'task_status', {'task_id': tid}))['result'] is None
+    assert [r['session_id'] for r in await call(tools, 'agent_sessions')]==[sid]
+    # The target may reply to the caller (a link), even though it did not start it.
+    worker = b.config.agents[1]
+    caller_back = await call(tools_for(b, b.bridge.view('agents', sid), worker), 'agent_sessions')
+    assert [r['session_id'] for r in caller_back]==[b.session['id']]
     b.bridge.auto = True
-    task = await call(tools, 'task_create', dict(module='agents', agent_id='worker', prompt='Wait', wait=True))
-    assert task['state']=='idle' and task['result']['text']=='Done'
+    done = await call(tools, 'agent_message', dict(module='agents', agent_id='worker', text='Wait', wait=True))
+    assert done['state']=='idle' and done['result']['text']=='Done'
 
 
-async def test_acp_tasks_use_bridge_and_offered_options(builtin):
+async def test_agent_message_wait_cycle_is_refused(builtin):
+    b = builtin
+    row = await call(tools_for(b), 'agent_message', dict(module='agents', agent_id='worker', text='Work'))
+    b.module.collab.waits[row['session_id']] = b.session['id']
+    error = await call(tools_for(b), 'agent_message', dict(module='agents', agent_id='worker', session_id=row['session_id'], text='x', wait=True), error=True)
+    assert 'waiting on you' in error['error']
+    await call(tools_for(b), 'agent_message', dict(module='agents', agent_id='worker', session_id=row['session_id'], text='x'))
+
+
+async def test_acp_message_interrupts_running_turn(builtin):
     from test_more_agents_acp import Peer
     b = builtin
     peer = Peer()
@@ -254,56 +264,52 @@ async def test_acp_tasks_use_bridge_and_offered_options(builtin):
     b.core.modules['more_agents'].agent('phone').port = peer.port
     try:
         tools = tools_for(b)
-        task = await call(tools, 'task_create', dict(module='more_agents', agent_id='phone', prompt='Hi', wait=True, cwd=str(b.app.state.paths.root)))
-        assert task['result']['text']=='Hello HiDone' and not task['result']['is_error']
-        await call(tools, 'task_send', {'task_id': task['task_id'], 'prompt': 'hold'})
-        await until(lambda: b.bridge.view('more_agents', task['session_id'])['state']=='running')
-        await call(tools, 'task_send', {'task_id': task['task_id'], 'prompt': 'Followup'})
-        for writer in list(peer.writers): writer.close()
-        await until(lambda: b.module.collab.tasks[task['task_id']]['task']['result'])
-        assert b.module.collab.tasks[task['task_id']]['task']['result']['text']=='Hello FollowupDone'
-        await call(tools, 'task_send', {'task_id': task['task_id'], 'prompt': 'hold'})
-        await until(lambda: b.bridge.view('more_agents', task['session_id'])['state']=='running')
-        await call(tools, 'task_stop', {'task_id': task['task_id']})
-        await until(lambda: b.module.collab.tasks[task['task_id']]['task']['result'])
-        b.module.collab.tasks.clear()
-        assert (await call(tools, 'task_status', {'task_id': task['task_id']}))['session_id']==task['session_id']
+        row = await call(tools, 'agent_message', dict(module='more_agents', agent_id='phone', text='Hi', wait=True, cwd=str(b.app.state.paths.root)))
+        assert row['result']['text'].endswith('HiDone') and not row['result']['is_error']
+        sid = row['session_id']
+        ref = dict(module='more_agents', agent_id='phone', session_id=sid)
+        await call(tools, 'agent_message', dict(ref, text='hold'))
+        await until(lambda: b.bridge.view('more_agents', sid)['state']=='running')
+        sent = await call(tools, 'agent_message', dict(ref, text='Followup'))
+        assert sent['delivered']=='interrupted'
+        await until(lambda: any(i['kind']=='user' and 'Followup' in i['text'] and not i.get('pending') for i in b.bridge.items('more_agents', sid)))
+        assert 'interrupted to deliver' in next(i['text'] for i in b.bridge.items('more_agents', sid) if 'Followup' in i.get('text', ''))
         assert not peer.errors
     finally:
         await b.core.modules['more_agents'].close()
         await peer.close()
 
 
-async def test_rest_auth_and_task_list(builtin):
+async def test_rest_auth_and_session_list(builtin):
     b = builtin
     b.bridge.auto = True
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=b.app), base_url='http://testserver') as c:
-        assert (await c.get('/api/builtin/tasks', params={'session_id': b.session['id']})).status_code==401
+        assert (await c.get('/api/builtin/sessions', params={'session_id': b.session['id']})).status_code==401
         c.cookies.set(COOKIE, b.core.auth.token())
-        task = await call(tools_for(b), 'task_create', dict(module='agents', agent_id='worker', prompt='Task', wait=True))
-        assert (await c.get('/api/builtin/tasks', params={'session_id': b.session['id']})).json()==[task]
+        row = await call(tools_for(b), 'agent_message', dict(module='agents', agent_id='worker', text='Task', wait=True))
+        assert [r['session_id'] for r in (await c.get('/api/builtin/sessions', params={'session_id': b.session['id']})).json()]==[row['session_id']]
 
 
 def test_builtin_config_and_agent_fields(logged, app):
-    defaults = dict(enabled=False, history=True, collab=True, channels=True, wake=True, wake_guide='', wake_header='')
+    defaults = dict(enabled=False, history=True, collab=True, channels=True, wake=True, wake_guide='', wake_header='', mcp_url='')
     assert logged.get('/api/config').json()['builtin_mcp']==defaults
     assert logged.patch('/api/config', json={'builtin_mcp': {'enabled': True, 'history': False}}).status_code==200
     assert logged.get('/api/config').json()['builtin_mcp']=={**defaults, 'enabled': True, 'history': False}
     assert logged.patch('/api/config', json={'builtin_mcp': {'collab': 'yes'}}).status_code==422
     for aid in ('claude', '_temp'):
-        response = logged.patch('/api/agents/'+aid, json={'builtin_mcp': {'history': True}, 'as_subagent': True})
+        response = logged.patch('/api/agents/'+aid, json={'builtin_mcp': {'history': True}, 'reachable': True})
         assert response.status_code==200 and response.json()['builtin_mcp']=={'history': True}
-        assert response.json()['as_subagent'] is True
+        assert response.json()['reachable'] is True
         assert logged.patch('/api/agents/'+aid, json={'builtin_mcp': {'history': 'yes'}}).status_code==422
     app.state.config.load()
-    assert app.state.config.config.temp_agent.as_subagent
+    assert app.state.config.config.temp_agent.reachable
 
 
 async def test_more_agents_cwd_rules_and_discovery(builtin,monkeypatch):
     from server.more_agents.config import CodexAgent
     b=builtin
     more=b.core.modules['more_agents']
-    more.config.data.agents.append(CodexAgent(id='native',name='Native',as_subagent=True))
+    more.config.data.agents.append(CodexAgent(id='native',name='Native',reachable=True))
     monkeypatch.setattr(more,'cached_models',lambda aid: [dict(model='fake',displayName='Fake',supportedReasoningEfforts=[dict(reasoningEffort='low',description='Low')],defaultReasoningEffort='low')] if aid=='native' else [])
     tools=tools_for(b)
     rows=await call(tools,'agents_list')
@@ -312,9 +318,9 @@ async def test_more_agents_cwd_rules_and_discovery(builtin,monkeypatch):
     native=next(r for r in rows if r['agent_id']=='native')
     assert native['kind']=='codex' and native['needs_cwd']
     assert native['models']==[dict(id='fake',name='Fake',efforts=['low'],default_effort='low')]
-    error=await call(tools,'task_create',dict(module='more_agents',agent_id='phone',prompt='x'),error=True)
+    error=await call(tools,'agent_message',dict(module='more_agents',agent_id='phone',text='x'),error=True)
     assert 'cwd is required' in error['error']
-    error=await call(tools,'task_create',dict(module='agents',agent_id='worker',prompt='x',cwd='/'),error=True)
+    error=await call(tools,'agent_message',dict(module='agents',agent_id='worker',text='x',cwd='/'),error=True)
     assert 'only valid for More Agents' in error['error']
 
 
@@ -342,6 +348,44 @@ async def test_wake_tools_validation_and_lifecycle(builtin):
     assert len(rows)==6 and rows[0]['source_session_id']==b.session['id'] and rows[0]['runs']==0
     task = b.core.modules['automations'].db.get_task(once['id'])
     assert json.loads(task['wake'])['agent_id']=='claude' and task['description']=='CI'
+    edited = await call(tools, 'wake_edit', dict(id=once['id'], title='CI 2', in_minutes=60))
+    assert edited['title']=='CI 2' and edited['kind']=='one_off'
+    assert 'at most 5' in (await call(tools, 'wake_edit', dict(id=once['id'], every_minutes=30), error=True))['error']
+    assert 'only apply' in (await call(tools, 'wake_edit', dict(id=once['id'], max_runs=2), error=True))['error']
+    assert 'too short' in (await call(tools, 'wake_edit', dict(id=once['id'], prompt='x'), error=True))['error']
+    rec = rows[1]['id']
+    edited = await call(tools, 'wake_edit', dict(id=rec, cron='0 9 * * *', max_runs=None, prompt=prompt + ' v2'))
+    assert edited['schedule']=='cron 0 9 * * *' and edited['max_runs'] is None
+    assert json.loads(b.core.modules['automations'].db.get_task(rec)['wake'])['prompt'].endswith('v2')
+    assert 'not found' in (await call(tools, 'wake_edit', dict(id=999, title='x'), error=True))['error']
     await call(tools, 'wake_cancel', dict(id=once['id']))
     assert len(await call(tools, 'wake_list'))==5
     assert 'not found' in (await call(tools, 'wake_cancel', dict(id=999), error=True))['error']
+
+
+async def test_http_mcp_serves_collab_to_more_agents(builtin):
+    b = builtin
+    more = b.core.modules['more_agents']
+    phone = more.agent('phone')
+    session = more.create_session('phone', 'Phone session')
+    http = b.module.http
+    assert http.config_for(more.view(session['id'])) is None
+    phone.builtin_tools = True
+    config = http.config_for(more.view(session['id']))
+    assert config['url']=='http://[::1]:18793/mcp/next'
+    b.config.builtin_mcp['mcp_url'] = 'https://agent.example.com/'
+    assert http.config_for(more.view(session['id']))['url']=='https://agent.example.com/mcp/next'
+    await http.start()
+    try:
+        headers = {'Authorization': 'Bearer '+config['token'], 'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=b.app), base_url='http://127.0.0.1') as c:
+            assert (await c.post('/mcp/next', json={}, headers={**headers, 'Authorization': 'Bearer bad'})).status_code==401
+            init = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-03-26', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}}
+            assert (await c.post('/mcp/next', json=init, headers=headers)).status_code==200
+            listed = (await c.post('/mcp/next', json={'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}, headers=headers)).json()
+            assert {t['name'] for t in listed['result']['tools']}=={'agents_list', 'agent_message', 'agent_status', 'agent_stop', 'agent_sessions'}
+            called = (await c.post('/mcp/next', json={'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'agents_list', 'arguments': {}}}, headers=headers)).json()
+            rows = json.loads(called['result']['content'][0]['text'])
+            assert ('more_agents', 'phone') not in {(r['module'], r['agent_id']) for r in rows} and ('agents', 'worker') in {(r['module'], r['agent_id']) for r in rows}
+    finally:
+        await http.stop()

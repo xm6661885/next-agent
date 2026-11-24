@@ -1,7 +1,7 @@
 # Built-in MCP
 
 An in-process MCP server (`claude_agent_sdk.create_sdk_mcp_server`) named **`next`** that the Agents module injects
-into Claude sessions. Tools appear to the model as `mcp__next__<tool>`. More Agents agents never get it. Code: `server/builtin/`.
+into Claude sessions. Tools appear to the model as `mcp__next__<tool>`. More Agents get the collab tools over HTTP (see below). Code: `server/builtin/`.
 
 ## Config
 Global, in `agents.toml`:
@@ -14,15 +14,16 @@ channels = true
 wake = true
 wake_guide = ""      # system prompt guidance for sessions with the wake tools; "" = DEFAULT_WAKE_GUIDE
 wake_header = ""     # header prepended to a woken session's prompt; "" = DEFAULT_WAKE_HEADER
+mcp_url = ""         # base URL More Agents use for /mcp/next; "" = loopback on <server.port> ([::1] when server.host is IPv6)
 ```
-`GET /api/config` returns `builtin_mcp` with `wake_guide`/`wake_header` always present (`""` = built-in) plus
+`GET /api/config` returns `builtin_mcp` with `wake_guide`/`wake_header`/`mcp_url` always present (`""` = built-in) plus
 `default_wake_guide` and `default_wake_header`. Header placeholders: `{title} {task_id} {run} {max_runs}` (`"/N"` or
 `""`) `{source_session_id}` (`none` if absent) `{now}` (local ISO, minutes); unknown placeholders stay literal.
 Per agent (`[[agents]]` and `[temp_agent]`), new `AgentSettings` fields:
 - `builtin_mcp: {enabled?, history?, collab?, channels?, wake?}`: each key that is present overrides the global value;
   absent keys follow the global value. Default `{}`.
-- `as_subagent: bool = false`: whether collaboration tools may start tasks on this agent. More Agents agents use the existing
-  `as_subagent` in `more_agents.toml`.
+- `reachable: bool = false`: whether other agents may message this agent (`agent_message`). More Agents agents have the
+  same field in `more_agents.toml`, plus `builtin_tools` (get the collab tools over HTTP).
 
 Effective categories for a session = master && category, after the agent override. If none are on, no server is
 injected. `channels` is only on when the agent has an enabled channel not bound to this session. Sessions with `origin == "subagent"` never get `collab` (no nested delegation). `wake` needs the Automations
@@ -55,26 +56,41 @@ Results are JSON text (`{"content":[{"type":"text","text": json}]}`). Errors ret
 `since`/`until` keep only items whose `ts` falls in the window; items without `ts` are kept. `total` counts items after
 filtering. Reading a session of another agent is an error. For the temporary agent "same agent" means every `_temp` session.
 
-### collab (other agents as subagents)
+### collab (agents message each other)
 | Tool | Input | Result |
 |---|---|---|
-| `agents_list` | `{}` | `[{module, agent_id, name, description, kind, needs_cwd, models?}]`: Claude agents with `as_subagent`, More Agents agents with `as_subagent`, never the caller's own agent |
-| `task_create` | `{module, agent_id, prompt, title?, wait?: false, model?, effort?, cwd?}` | `Task` (when `wait`, after the turn ends) |
-| `task_status` | `{task_id}` | `Task` plus `last_text` (last assistant text, up to 4000 chars) |
-| `task_send` | `{task_id, prompt}` | `Task`. Sends a follow-up message into the task's session |
-| `task_stop` | `{task_id}` | `Task` |
-| `task_list` | `{}` | `[Task]` started by the calling session |
+| `agents_list` | `{}` | `[{module, agent_id, name, description, kind, needs_cwd, models?}]`: agents with `reachable = true` (Claude and More Agents), never the caller's own agent |
+| `agent_message` | `{module, agent_id, text, session_id?, title?, wait?: false, model?, effort?, cwd?}` | `Session` plus `delivered`, and `result` when `wait` |
+| `agent_status` | `{module, session_id}` | `Session` plus `last_text` (up to 4000 chars) |
+| `agent_stop` | `{module, session_id}` | `Session`; only sessions the caller started |
+| `agent_sessions` | `{}` | `[Session]` the caller started or exchanged messages with |
 
-`agents_list.kind` is `claude|acp|codex`; `needs_cwd` is true for More Agents. Codex rows include cached
-`models:[{id,name,efforts:[string],default_effort}]` when available. `task_create.cwd` is required for More Agents and
-rejected for Claude named agents, whose cwd is fixed. Both kinds accept optional model and effort. Results always
-include stop_reason (Claude defaults to completed when no native reason is available).
+`Session`: `{module, agent_id, session_id, title, state, created_at}`. `delivered` is `started` (a new turn),
+`steered` (a running Claude turn got it mid-turn; Codex too, through `turn/steer`) or `interrupted` (a running ACP
+turn was cancelled with `session/cancel` and the message went next).
 
-A task is one session on the target agent, created by `core.bridge.start_claude` / `start_more` with
-`origin = "subagent"` and `parent = {module: "agents", session_id: <caller>, task_id}`. `Task`:
-`{task_id, module, agent_id, session_id, title, state, result: {text, stop_reason, is_error, error} | null, created_at}`; `state`
-is the target session state. Tasks live in memory in the builtin module (the session itself is durable, and
-`parent` on it records the link); after a restart `task_status` falls back to looking up sessions by `parent`.
+Without `session_id` a new session starts on the target with `origin = "agent"` and
+`parent = {module, session_id}` of the caller. With `session_id` the target must be a session the caller started, or
+one that messaged the caller before (links kept in `data/builtin/links.json`, both directions on every message). The
+text the target sees starts with `[system] Message from agent <name> (module, agent_id), session "<title>" (session_id ...).
+To reply, call agent_message with ...`, plus a line saying the previous turn was interrupted when it was.
+
+`wait` is refused when the target is, directly or through others, waiting on the caller (an in-memory wait graph), so
+two agents never block on each other. Replies without `wait` are always allowed. `cwd` is required for a new More Agents
+session and rejected for Claude agents. Every session with the collab category gets these tools, including sessions
+started by another agent.
+
+### HTTP endpoint for More Agents
+`POST /mcp/next` is a stateless streamable HTTP MCP server with the collab tools. ACP and Codex sessions get it when
+`[builtin_mcp] enabled` and `collab` are on and the More Agents agent has `builtin_tools = true`. Auth is
+`Authorization: Bearer <token>`, a token signed with the app secret naming `[module, agent_id, session_id]`; the
+caller identity comes from it. ACP sends it in `session/new` and `session/load` `mcpServers` as
+`{type: "http", name: "next", url, headers}` when the agent declares `mcpCapabilities.http` (otherwise a warning notice).
+Codex gets it in `thread/start` / `thread/resume` `config.mcp_servers.next = {url, http_headers}`; that table replaces
+the user's, so servers from `$CODEX_HOME/config.toml` are copied in.
+
+The URL is `[builtin_mcp] mcp_url` + `/mcp/next`; empty `mcp_url` means `http://[::1]:<server.port>` when `server.host` is IPv6, else `http://127.0.0.1:<server.port>`. Set it
+when an ACP agent runs on another host or the server is reached through a domain or another port.
 
 ### channels (message the user through the agent's channels)
 | Tool | Input | Result |
@@ -87,11 +103,12 @@ channel, else the first `allow_from` id, and must be one of those. A reply to th
 back to the calling session as a new turn. See `protocol-channels.md`.
 
 ### wake (schedule new sessions of the caller's agent)
-Backed by Automations wake tasks (`protocol-automations.md`) through the service API `create_wake / list_wakes /
-cancel_wake`. A wake starts a NEW session (`origin = "wake"`, `parent` = source session) with header + prompt.
+Backed by Automations wake tasks (`protocol-automations.md`) through the service API `create_wake / update_wake /
+list_wakes / cancel_wake`. A wake starts a NEW session (`origin = "wake"`, `parent` = source session) with header + prompt.
 | Tool | Input | Result |
 |---|---|---|
 | `wake_create` | `{title, prompt, at?: local ISO, in_minutes?, every_minutes?, cron?, max_runs?, until?: local ISO}` | `{id, title, next_run_at (ISO), kind: one_off\|recurring}` |
+| `wake_edit` | `{id, title?, prompt?, at?, in_minutes?, every_minutes?, cron?, max_runs?, until?}` | `{id, title, kind, schedule, next_run_at, max_runs, until}`; only sent fields change, at most one schedule field (may switch one-off/recurring), `null` clears `max_runs`/`until`; same rules as `wake_create` |
 | `wake_list` | `{}` | `[{id, title, kind, schedule, next_run_at, runs, source_session_id, prompt (first 200 chars)}]` enabled/pending only |
 | `wake_cancel` | `{id}` | `{ok}`; cancels a pending one-off or disables a recurring wake of the caller's agent |
 
@@ -108,5 +125,5 @@ The global switches go through the existing `PATCH /api/config` (`builtin_mcp`);
 normal agent PATCH.
 
 ## Chat UI
-`mcp__next__task_*` tool items show a compact card with the target agent avatar and state; tapping opens the
+`mcp__next__agent_message` / `agent_status` / `agent_stop` tool items show a compact card with the target agent avatar and state; tapping opens the
 subagent session in a bottom sheet (read-only live view through the normal session socket of the target module).

@@ -9,7 +9,7 @@ export interface ChannelType { type: string; label: string; fields: ChannelField
 export interface Target { id: string; name: string; avatar: string; avatar_url?: string }
 export interface Channel {
   id: string; name: string; type: string; enabled: boolean; target_kind: TargetKind; target_id: string; session_id: string
-  allow_from: string[]; stream: boolean; show_thinking: boolean; show_tools: boolean; timestamp: boolean
+  allow_from: string[]; stream: boolean; show_thinking: boolean; show_tools: boolean
   settings: Record<string, string>
   status: 'starting' | 'running' | 'error' | 'stopped' | 'disabled'
   error?: string; identity?: string; session_title?: string; session_missing?: boolean

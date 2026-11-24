@@ -1,11 +1,12 @@
-"""Authenticated task endpoints."""
+"""Authenticated built-in tool endpoints."""
 from fastapi import APIRouter, Depends
 
 
 def router(core, builtin):
     api = APIRouter(prefix='/api/builtin', dependencies=[Depends(core.require)])
-    @api.get('/tasks')
-    async def tasks(session_id: str):
-        return builtin.collab.listing({'module': 'agents', 'session_id': session_id})
+    @api.get('/sessions')
+    async def sessions(session_id: str, module: str = 'agents'):
+        """Sessions this session started or exchanged messages with (agent_sessions)."""
+        return builtin.collab.sessions({'module': module, 'session_id': session_id})
 
     return api

@@ -2,14 +2,13 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, request } from '../../lib/api'
-import { agents, meta, toast, toastError, channelsVersion } from '../../lib/store'
+import { agents, meta, toast, toastError } from '../../lib/store'
 import { TEMP_AGENT, back, navigate } from '../../lib/router'
 import { Avatar, CRAB_COLORS, Crab } from '../../components/crab'
 import { BackButton, Segmented, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
 import { IconChevronDown, IconTrash } from '../../components/icons'
 import { FileOutputFields, GenUIFields, IdleFields, ModelFields, OverrideCard, PermissionFields, SystemPromptFields } from '../../components/SettingGroups'
 import { ChannelsBlock } from '../channels/ChannelsBlock'
-import { channelsApi } from '../channels/api'
 import type { Agent, ConfigForm, Effective, OverrideGroup } from '../../lib/types'
 
 const GROUP_FIELDS: Record<OverrideGroup, (keyof Effective)[]> = {
@@ -23,7 +22,7 @@ const BLANK: Partial<Agent> = {
   claude_md: 'inherit', setting_sources: ['user', 'project', 'local'], tools: ['*'], auto_memory: true, allowed_tools: [], disallowed_tools: [],
   add_dirs: [], max_turns: 0, max_budget_usd: 0, env: {}, mcp_servers: {}, agents: {}, enable_file_checkpointing: true,
   file_output: true, file_output_prompt: '', genui: true, genui_prompt: '', genui_widgets: {}, idle_mode: 'timer', idle_timeout_min: 10, adaptive_keep: 1,
-  override_groups: [], extra_args: {}, builtin_mcp: {}, as_subagent: false,
+  override_groups: [], extra_args: {}, builtin_mcp: {}, reachable: false, timestamp: false,
 }
 
 const lines = (v: string) => v.split('\n').map((s) => s.trim()).filter(Boolean)
@@ -35,7 +34,6 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
   const [a, setA] = useState<Partial<Agent> | null>(isNew ? { ...BLANK } : null)
   const [orig, setOrig] = useState('')
   const [saving, setSaving] = useState(false)
-  const [stamps, setStamps] = useState<Record<string, boolean>>({})
   const [claudeMd, setClaudeMd] = useState<{ content: string; path: string; exists: boolean } | null>(null)
   const [mdDirty, setMdDirty] = useState(false)
   const [rulesOpen, setRulesOpen] = useState(false)
@@ -123,11 +121,6 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
     try {
       const saved = isNew ? await api.createAgent(body) : await api.updateAgent(agentId!, body)
       if (mdDirty && claudeMd && !isNew) await api.putClaudeMd(saved.id, claudeMd.content)
-      if (!isNew && Object.keys(stamps).length) {
-        await Promise.all(Object.entries(stamps).map(([id, v]) => channelsApi.update(id, { timestamp: v })))
-        setStamps({})
-        channelsVersion.value++
-      }
       agents.value = null
       toast(isNew ? 'Agent created' : 'Saved')
       if (isNew) navigate({ name: 'agent', agentId: saved.id }, { replace: true })
@@ -167,7 +160,7 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
     } catch (err) { toastError(err) }
   }
 
-  const dirty = isNew || JSON.stringify({ ...a, status: undefined }) !== JSON.stringify({ ...JSON.parse(orig || '{}'), status: undefined }) || mdDirty || Object.keys(stamps).length > 0
+  const dirty = isNew || JSON.stringify({ ...a, status: undefined }) !== JSON.stringify({ ...JSON.parse(orig || '{}'), status: undefined }) || mdDirty
     || ['env', 'mcp_servers', 'agents', 'extra_args'].some((k) => {
       try { return JSON.stringify(JSON.parse((json as any)[k] || '{}')) !== JSON.stringify((JSON.parse(orig || '{}') as any)[k] || {}) } catch { return true }
     })
@@ -347,12 +340,16 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
               </>
             })()}
             <div class="row">
-              <span class="label">Available as a subagent<span class="hint">Other agents with collaboration on can hand tasks to this one.</span></span>
-              <Switch on={!!a.as_subagent} onChange={(v) => set('as_subagent', v)} label="Available as a subagent" />
+              <span class="label">Reachable by other agents<span class="hint">Other agents with Collaboration on can message this one with agent_message.</span></span>
+              <Switch on={!!a.reachable} onChange={(v) => set('reachable', v)} label="Reachable by other agents" />
+            </div>
+            <div class="row">
+              <span class="label">Add date and time<span class="hint">Prefix every message the model gets with [system] and the current date and time, from any source.</span></span>
+              <Switch on={!!a.timestamp} onChange={(v) => set('timestamp', v)} label="Add date and time" />
             </div>
           </div>
 
-          {!isNew && !isTemp && <ChannelsBlock kind="agent" targetId={agentId!} pending={stamps} setPending={setStamps} />}
+          {!isNew && !isTemp && <ChannelsBlock kind="agent" targetId={agentId!} />}
 
           {globalMcp && <>
             <div class="group-title">Global MCP servers</div>

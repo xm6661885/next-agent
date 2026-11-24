@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from .config import DEFAULT_PROMPT, ChannelConfig, slug, write
 from ..messaging.kinds import KINDS
 
-EDITABLE = {'name', 'type', 'enabled', 'target_kind', 'target_id', 'session_id', 'allow_from', 'stream', 'show_thinking', 'show_tools', 'timestamp', 'settings'}
+EDITABLE = {'name', 'type', 'enabled', 'target_kind', 'target_id', 'session_id', 'allow_from', 'stream', 'show_thinking', 'show_tools', 'settings'}
 
 
 def router(core, service):

@@ -60,7 +60,8 @@ All JSON. Timestamps are ISO-8601 UTC strings. IDs are strings.
   "env": {},
   "mcp_servers": {},            // passed straight to ClaudeAgentOptions.mcp_servers
   "builtin_mcp": {},            // optional enabled/history/collab booleans override the global switches
-  "as_subagent": false,         // collaboration tools may start tasks on this agent
+  "reachable": false,           // other agents may message it with agent_message
+  "timestamp": false,           // prefix every model-visible user message with "[system] YYYY-MM-DD HH:MM:SS Day TZ\n" (not slash commands)
   "agents": {},                 // subagent definitions: name -> {description, prompt, tools?, model?}
   "enable_file_checkpointing": true,
   "extra_args": {},

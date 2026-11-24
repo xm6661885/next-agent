@@ -182,7 +182,7 @@ unregistered helper scripts are hidden. Realpath validation happens when registe
 | PATCH | `/settings` | Partial object of the five TOML keys below; returns settings |
 | POST | `/settings/regenerate` | No body; generate/persist a new shared webhook secret; returns settings |
 
-Settings response contains resolved `scripts_dir, python_bin, shell_bin, data_dir`, `poll_interval_sec`, `webhook_secret`,
+Settings response contains resolved `scripts_dir, python_bin, shell_bin, data_dir, logs_dir`, `poll_interval_sec`, `log_retention_days`, `webhook_secret`,
 `config_path`, `timezone`, and `webhook_url` (`https://agents.xm728070.dpdns.org/api/automations/webhook/<task>`).
 Config is registered as `automations` with the existing raw config editor (`GET/PUT /api/config/raw?file=automations`)
 and appears in `/api/settings/overview`'s files list. The file is `data/config/automations.toml`:
@@ -193,9 +193,16 @@ python_bin = "automations/venv/bin/python"
 shell_bin = "/bin/bash"
 webhook_secret = "..."
 poll_interval_sec = 2
+log_retention_days = 3   # 0 keeps every run
+logs_dir = ""            # "" = automations/logs under the data root
 ```
 
-All three relative paths resolve against the data root. `poll_interval_sec` is finite and positive. Removed old keys
+Every hour (and at startup) finished runs that started more than `log_retention_days` ago are deleted with their log
+files, except each task's latest finished run; log files in `logs_dir` that no run points to are deleted once older
+than the same age. After more than 1000 deletions the database is vacuumed. New runs write their logs to `logs_dir`;
+changing it does not move existing logs (their runs keep the old `log_path`).
+
+All relative paths resolve against the data root. `poll_interval_sec` is finite and positive. Removed old keys
 `bind_host,port,password_hash,secret_key,data_dir` are not accepted; data is fixed under `data/automations/`.
 When creating config, an absent/empty secret is filled from `AUTOTASK_WEBHOOK_SECRET` or a new random token. Migration
 copies the existing YAML secret verbatim. An empty secret rejects webhook authentication; reopening the config initializes it as described above.

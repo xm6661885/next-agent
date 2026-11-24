@@ -1,20 +1,21 @@
 # More Agents protocol
 
-`server/more_agents/` hosts `acp` (remote TCP ACP endpoints) and `codex` (local Codex app-server) behind a shared
+`server/more_agents/` hosts `acp` (remote TCP ACP endpoints), `acp_stdio` (local ACP subprocesses over stdio) and `codex` (local Codex app-server) behind a shared
 session coordinator. The module key is `more_agents`, config/raw-editor key is `more_agents`, config lives in
 `data/config/more_agents.toml`, and all module data lives in `data/more_agents/`. There are no legacy ACP routes or aliases.
 To connect your own agent, see `protocol-acp-agent.md` (wire protocol a remote ACP agent must implement).
 
 ## Configuration and discovery
 
-`MoreAgentsConfig` is `{groups:[], server:{idle_timeout_min:10}, agents:[AcpAgent|CodexAgent]}`; the agent union is
-discriminated by required `kind`. Idle timeout applies to Codex only (ACP connections are kept alive and auto-reconnect, capped at 30s backoff); zero disables it. Common fields:
-`id, kind, name, avatar='crab:blue', description='', group='', order=0, as_subagent=false, created_at, cwd`.
+`MoreAgentsConfig` is `{groups:[], server:{idle_timeout_min:10}, agents:[AcpAgent|AcpStdioAgent|CodexAgent]}`; the agent union is
+discriminated by required `kind`. Idle timeout applies to local subprocess kinds (`acp_stdio` and `codex`; remote TCP `acp` connections are kept alive and auto-reconnect, capped at 30s backoff); zero disables it. Common fields:
+`id, kind, name, avatar='crab:blue', description='', group='', order=0, reachable=false, timestamp=false, builtin_tools=false, created_at, cwd`.
 IDs match `^[a-z0-9-]{1,40}$`; omitted IDs on creation are derived from the name. `id` and `kind` are immutable.
 
 | kind | Additional fields and defaults |
 |---|---|
 | `acp` | `host` (required), `port` (required, 1..65535), `token=''`, `cwd='/'`, `config_defaults={}` |
+| `acp_stdio` | `command` (required), `args=[]`, `env={}`, `cwd='~'`, `config_defaults={}` |
 | `codex` | `command='codex'`, `args=[]`, `env={}`, `cwd='~'`, `model=''`, `effort=''`, `mode='full-access'`, `instructions=''` |
 
 Empty model means the CLI default; empty effort means model default. `args` are extra **app-server** arguments.
@@ -22,8 +23,8 @@ Authenticated APIs return token and environment values in clear. ACP PATCH with 
 
 Agent views contain all stored fields plus `status:{running,live,pending,last_session}`, `info`,
 `capabilities:{images,steer,modes,local_cwd}`, and `recent` (five newest session views). `last_session` is
-`{id,title,updated_at,preview}` or null. `pending` counts permissions plus questions. ACP has `steer:false,local_cwd:false`;
-Codex has both true. `info` is ACP initialize metadata or null. `GET /api/more-agents/kinds` returns
+`{id,title,updated_at,preview}` or null. `pending` counts permissions plus questions. TCP `acp` has `steer:false,local_cwd:false,keepalive:true`; `acp_stdio` has `steer:false,local_cwd:true,keepalive:false`;
+Codex has `steer:true,local_cwd:true`. `info` is ACP initialize metadata or null. `GET /api/more-agents/kinds` returns
 `[{kind,name,description}]` for the add-agent menu.
 
 ## Sessions, preload and storage
@@ -34,7 +35,7 @@ Session view:
  config_options, modes, commands, usage?, context?, state, pending}
 ```
 `kind` and `cwd` are fixed for a session. UI creation accepts `{cwd?,title?}`, defaulting cwd to agent.cwd.
-ACP accepts any nonempty remote path unchanged. Codex expands `~`, resolves the path and requires an existing local
+TCP `acp` accepts any nonempty remote path unchanged. Local kinds (`acp_stdio`, `codex`) expand `~`, resolve the path and require an existing local
 directory (400 otherwise). New sessions created by bridge/subagent callers require explicit cwd.
 `remote_id` is ACP sessionId or Codex threadId, initially null. States: `offline|connecting|idle|running|interrupting`.
 `origin` is usually `ui|workflow|schedule|subagent`; parent records the calling workflow or subagent task.
@@ -160,6 +161,7 @@ Events: `item {item}`, `patch {id,patch}`, `delta {id,field:'text'|'output',text
 | `ping` | `{}` | pong |
 | `send` | `{client_id?,text,attachments:[fid]}` | Start or queue; Codex steers a running turn and marks user steered:true |
 | `cancel_queued` | `{id}` | Cancel undelivered user item |
+| `send_now` | `{id}` | Move a queued user item to the front and interrupt the running turn so it goes next (kinds without steering) |
 | `interrupt` | `{}` | Cancel prompts, interrupt native turn, wait for native completion |
 | `permission_reply` | `{id,option_id:string|null}` | Answer permission |
 | `question_reply` | `{id,answers:{question_id:[string]}|null}` | Answer question, null cancels |
@@ -172,9 +174,9 @@ queues as a normal turn. Bridge run/start always queue separate turns. Closing t
 
 ## Native transports and public API
 
-ACP retains newline JSON-RPC over TCP with optional `AUTH <token>\n`, initialize protocol version 1 (filesystem and terminal
-capabilities disabled), session/new or session/load using **session.cwd**, config_defaults on new sessions, session/prompt,
-session/cancel, session/set_config_option and session/set_mode. Load replay is suppressed. Failed native load adds a notice
+ACP (`acp` over TCP with optional `AUTH <token>\n`; `acp_stdio` over a per-session local subprocess with inherited env plus `env` and drained stderr) uses newline JSON-RPC, initialize protocol version 1 (filesystem and terminal
+capabilities disabled), session/new or session/load using **session.cwd**, `config_defaults` on new sessions, session/prompt,
+session/cancel, session/set_config_option and session/set_mode. On `session/load`, previously selected options/modes are re-applied if the server resets them to defaults. `usage_update` updates session `context` and `session/prompt` `usage` is recorded on result items. Load replay is suppressed. Failed native load adds a notice
 and starts a fresh remote session, preserving local history.
 
 Codex starts `command app-server --listen stdio:// -c analytics.enabled=false *args`, inheriting environment plus env,

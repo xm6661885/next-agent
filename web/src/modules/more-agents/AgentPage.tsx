@@ -60,8 +60,8 @@ export function MoreAgentPage({ agentId }: { agentId: string }) {
   }
   const running = merged.some((s) => s.state === 'running')
 
-  const kindTag = agent?.kind === 'acp' ? 'ACP' : agent?.kind === 'codex' ? 'Codex' : ''
-  const detailLine = agent?.kind === 'acp' ? `${agent.host}:${agent.port}` : agent?.kind === 'codex' ? (agent.model || 'default model') : ''
+  const kindTag = agent?.kind === 'acp' ? 'ACP (HTTP)' : agent?.kind === 'acp_stdio' ? 'ACP (stdio)' : agent?.kind === 'codex' ? 'Codex' : ''
+  const detailLine = agent?.kind === 'acp' ? `${agent.host}:${agent.port}` : agent?.kind === 'acp_stdio' ? [agent.command, ...(agent.args || [])].join(' ') : agent?.kind === 'codex' ? (agent.model || 'default model') : ''
 
   return (
     <div class="page">
@@ -80,7 +80,7 @@ export function MoreAgentPage({ agentId }: { agentId: string }) {
               {agent.description && <p class="agent-hero-desc">{agent.description}</p>}
               <div class="agent-hero-tags">
                 <span class="mtag">{kindTag}</span>
-                {agent.kind === 'acp' && agent.info?.name && <span class="mtag">{agent.info.title || agent.info.name}{agent.info.version ? ` ${agent.info.version}` : ''}</span>}
+                {(agent.kind === 'acp' || agent.kind === 'acp_stdio') && agent.info?.name && <span class="mtag">{agent.info.title || agent.info.name}{agent.info.version ? ` ${agent.info.version}` : ''}</span>}
                 {agent.kind === 'codex' && agent.mode && <span class="mtag">{agent.mode}</span>}
                 <span class="mtag">{merged.length} chats</span>
               </div>

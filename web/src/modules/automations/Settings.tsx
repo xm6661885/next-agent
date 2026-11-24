@@ -1,4 +1,4 @@
-// Settings > Automations > Tasks and webhooks: scripts directory, interpreters, poll interval, webhook secret.
+// Settings > Automations > Tasks and webhooks: scripts directory, interpreters, poll interval, run logs, webhook secret.
 
 import { useEffect, useState } from 'preact/hooks'
 import { SettingsFrame } from '../settings/Frame'
@@ -21,10 +21,11 @@ export function AutomationsSettings({ title }: { title: string }) {
   const save = async () => {
     if (!s) return
     if (!(s.poll_interval_sec > 0)) return toast('Poll interval must be greater than zero', 'error')
+    if (!(s.log_retention_days >= 0)) return toast('Keep logs must be zero or more days', 'error')
     setSaving(true)
     try {
-      const { scripts_dir, python_bin, shell_bin, poll_interval_sec, webhook_secret } = s
-      load(await autoApi.setSettings({ scripts_dir, python_bin, shell_bin, poll_interval_sec, webhook_secret }))
+      const { scripts_dir, python_bin, shell_bin, poll_interval_sec, webhook_secret, log_retention_days, logs_dir } = s
+      load(await autoApi.setSettings({ scripts_dir, python_bin, shell_bin, poll_interval_sec, webhook_secret, log_retention_days, logs_dir }))
       toast('Settings saved')
     } catch (e) { toastError(e) } finally { setSaving(false) }
   }
@@ -54,6 +55,17 @@ export function AutomationsSettings({ title }: { title: string }) {
             <span class="fhint">How often the scheduler checks for due tasks.</span>
           </label>
           <div class="row"><span class="label">Time zone<span class="hint">Cron and one-off times use the server zone.</span></span><span class="value">{s.timezone}</span></div>
+        </div>
+        <div class="group-title">Run logs</div>
+        <div class="group">
+          <label class="field"><span class="flabel">Keep logs (days)</span>
+            <input class="input mono" type="number" min={0} step={1} value={s.log_retention_days} onInput={(e) => set('log_retention_days', Number(val(e)))} />
+            <span class="fhint">Finished runs older than this are deleted with their log files, checked every hour. Each task keeps its latest run. 0 keeps everything.</span>
+          </label>
+          <label class="field"><span class="flabel">Log directory</span>
+            <input class="input mono" value={s.logs_dir} placeholder="automations/logs" autocapitalize="off" spellcheck={false} onInput={(e) => set('logs_dir', val(e).trim())} />
+            <span class="fhint">Where new run logs are written, for example a folder on an external disk. Empty uses automations/logs in the data folder. Existing logs stay where they are.</span>
+          </label>
         </div>
         <div class="group-title">Webhook</div>
         <div class="group">

@@ -7,7 +7,7 @@ import { toast, toastError } from '../../../lib/store'
 import { back, navigate, parentOf, route } from '../../../lib/router'
 import { Avatar, Spark } from '../../../components/crab'
 import { BackButton, Sheet, TopBar, promptDialog } from '../../../components/ui'
-import { IconBrain, IconCheck, IconChevron, IconChevronDown, IconCopy, IconMore, IconEdit, IconSelect, IconNewChat, IconTerminal, IconMoon, IconPlug, IconRefresh } from '../../../components/icons'
+import { IconBrain, IconCheck, IconChevron, IconChevronDown, IconCopy, IconMore, IconEdit, IconSelect, IconNewChat, IconTerminal, IconMoon, IconPlug, IconRefresh, IconSteer } from '../../../components/icons'
 import { openViewer } from '../../../components/ImageViewer'
 import { copyText, fmtBytes, fmtDuration, haptic, uid } from '../../../lib/util'
 import type { Attachment, Item, TextItem, ThinkingItem, UserItem } from '../../../lib/types'
@@ -232,7 +232,7 @@ export function MoreAgentChat({ agentId, sessionId }: { agentId: string; session
             <div class="chat-empty rise">
               <AvatarFor a={shown} size={72} />
               <h2 class="serif">How can I help?</h2>
-              <p>{agent?.info?.title || agent?.info?.name || (agent && agent.kind === 'acp' ? `${agent.host}:${agent.port}` : '')}</p>
+              <p>{agent?.info?.title || agent?.info?.name || (agent && agent.kind === 'acp' ? `${agent.host}:${agent.port}` : agent && agent.kind === 'acp_stdio' ? agent.command : '')}</p>
             </div>
           )}
           {rows.map((r) => {
@@ -275,7 +275,7 @@ export function MoreAgentChat({ agentId, sessionId }: { agentId: string; session
               ))}
             </div>
           </>}
-          {options.map((o) => (
+          {(session?.modes && session.modes.availableModes.length > 1 ? options.filter((o) => o.category !== 'mode') : options).map((o) => (
             <div key={o.id}>
               <div class="group-title">{o.name}</div>
               <div class="chips">
@@ -294,7 +294,7 @@ export function MoreAgentChat({ agentId, sessionId }: { agentId: string; session
             {state !== 'offline' && <button disabled={busy || linking || state === 'connecting'} onClick={() => connect(true)}><IconRefresh /> Reconnect</button>}
             {state !== 'offline' && <button disabled={busy} onClick={sleep}><IconMoon /> Disconnect</button>}
           </div>
-          {agent?.info && agent.kind === 'acp' && <div class="init-info"><span>{agent.info.title || agent.info.name}{agent.info.version ? ` ${agent.info.version}` : ''}</span><span>{agent.host}:{agent.port}</span></div>}
+          {agent?.info && (agent.kind === 'acp' || agent.kind === 'acp_stdio') && <div class="init-info"><span>{agent.info.title || agent.info.name}{agent.info.version ? ` ${agent.info.version}` : ''}</span><span>{agent.kind === 'acp' ? `${agent.host}:${agent.port}` : [agent.command, ...(agent.args || [])].join(' ')}</span></div>}
         </div>
       </Sheet>
       <Sheet open={selectText !== null} onClose={() => setSelectText(null)} title="Select text">
@@ -339,7 +339,7 @@ function Working({ state, start }: { state: string; start: number | null }) {
   )
 }
 
-/** Messages sent while the agent works; More Agents send them in order once the turn ends. */
+/** Messages sent while the agent works; sent in order once the turn ends, or at once with Send now (interrupts the turn). */
 function QueueTray({ items, conn, onEdit }: { items: Item[]; conn: MoreAgentConn; onEdit: (text: string) => void }) {
   const queued = items.filter((x): x is UserItem => x.kind === 'user' && x.pending && !!x.queued)
   if (!queued.length) return null
@@ -348,6 +348,10 @@ function QueueTray({ items, conn, onEdit }: { items: Item[]; conn: MoreAgentConn
     if (err) return toast('Already sent', 'error')
     onEdit(u.text)
   }
+  const now = async (u: UserItem) => {
+    const err = await conn.send({ type: 'send_now', id: u.id })
+    if (err) toast('Already sent', 'error')
+  }
   return (
     <div class="queue-tray">
       {queued.map((u) => (
@@ -355,6 +359,7 @@ function QueueTray({ items, conn, onEdit }: { items: Item[]; conn: MoreAgentConn
           <span class="queue-label">Queued</span>
           <span class="queue-text">{u.text || `${u.attachments.length} file${u.attachments.length > 1 ? 's' : ''}`}</span>
           <button class="icon-btn" aria-label="Edit queued message" disabled={(u as any)._local} onClick={() => edit(u)}><IconEdit width={16} height={16} /></button>
+          <button class="icon-btn steer-btn" aria-label="Send now" title="Send now: interrupts the current turn" disabled={(u as any)._local} onClick={() => now(u)}><IconSteer /></button>
         </div>
       ))}
     </div>

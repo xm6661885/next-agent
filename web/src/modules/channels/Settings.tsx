@@ -11,7 +11,7 @@ import { SessionPicker } from './ChannelsBlock'
 
 interface Draft {
   id: string; name: string; type: string; enabled: boolean; target_kind: TargetKind; target_id: string; session_id: string; allow: string
-  stream: boolean; show_thinking: boolean; show_tools: boolean; timestamp: boolean; settings: Record<string, string>
+  stream: boolean; show_thinking: boolean; show_tools: boolean; settings: Record<string, string>
 }
 
 const parseIds = (v: string) => [...new Set(v.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean))]
@@ -45,13 +45,13 @@ export function ChannelsSettings({ title }: { title: string }) {
     const a = targets.agents[0], s = targets.assistants[0]
     return {
       id: '', name: '', type: types[0]?.type || 'telegram', enabled: true, target_kind: a ? 'agent' : 'assistant', target_id: (a || s)?.id || '',
-      session_id: '', allow: '', stream: false, show_thinking: false, show_tools: false, timestamp: false, settings: {},
+      session_id: '', allow: '', stream: false, show_thinking: false, show_tools: false, settings: {},
     }
   }
   const edit = (c: Channel): Draft => ({
     id: c.id, name: c.name, type: c.type, enabled: c.enabled, target_kind: c.target_kind, target_id: c.target_id, session_id: c.session_id,
     allow: (c.allow_from || []).join('\n'), stream: c.stream, show_thinking: c.show_thinking, show_tools: c.show_tools,
-    timestamp: !!c.timestamp, settings: { ...(c.settings || {}) },
+    settings: { ...(c.settings || {}) },
   })
   const open = (c: Channel | null) => { setOrig(c); setDraft(c ? edit(c) : fresh()) }
 
@@ -62,7 +62,7 @@ export function ChannelsSettings({ title }: { title: string }) {
     const body = {
       name: draft.name.trim(), type: draft.type, enabled: draft.enabled, target_kind: draft.target_kind, target_id: draft.target_id,
       session_id: draft.session_id, allow_from: parseIds(draft.allow), stream: draft.stream, show_thinking: draft.show_thinking,
-      show_tools: draft.show_tools, timestamp: draft.timestamp, settings: draft.settings,
+      show_tools: draft.show_tools, settings: draft.settings,
     }
     setSaving(true)
     try {
@@ -151,8 +151,6 @@ export function ChannelsSettings({ title }: { title: string }) {
             <Switch on={draft.stream} onChange={(v) => set('stream', v)} label="Stream replies" /></div>
           <div class="row"><span class="label">Show thinking</span><Switch on={draft.show_thinking} onChange={(v) => set('show_thinking', v)} label="Show thinking" /></div>
           <div class="row"><span class="label">Show tool calls</span><Switch on={draft.show_tools} onChange={(v) => set('show_tools', v)} label="Show tool calls" /></div>
-          <div class="row"><span class="label">Add date and time<span class="hint">Prefix incoming messages with [system] and the current date and time.</span></span>
-            <Switch on={draft.timestamp} onChange={(v) => set('timestamp', v)} label="Add date and time" /></div>
           <div class="row" style={{ gap: '10px' }}>
             {draft.id && <button class="btn danger" onClick={() => remove(channels!.find((c) => c.id === draft.id)!)}><IconTrash width={18} height={18} /> Delete</button>}
             <span style={{ flex: 1 }} />

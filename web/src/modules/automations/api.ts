@@ -20,7 +20,7 @@ export interface Group { id: number; name: string; task_count: number }
 export interface Run { id: number; task_id: number; started_at: number; finished_at: number | null; exit_code: number | null; trigger: string; log_path: string | null; session_id?: string | null }
 export interface LogChunk { text: string; offset: number; done: boolean; exit_code: number | null; finished_at: number | null }
 export interface AutoSettings {
-  scripts_dir: string; python_bin: string; shell_bin: string; data_dir: string; poll_interval_sec: number
+  scripts_dir: string; python_bin: string; shell_bin: string; data_dir: string; poll_interval_sec: number; log_retention_days: number; logs_dir: string
   webhook_secret: string; config_path: string; timezone: string; webhook_url: string
 }
 export interface Scripts { recurring: string[]; one_off: string[] }

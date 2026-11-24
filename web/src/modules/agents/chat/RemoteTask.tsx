@@ -1,4 +1,4 @@
-// Live view of a task this session started on another agent through the built-in collab tools (mcp__next__task_*).
+// Live view of another agent's session reached through the built-in collab tools (mcp__next__agent_*).
 // Polls the target session's items, so it works for Claude and ACP agents alike.
 import { signal } from '@preact/signals'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
@@ -10,13 +10,13 @@ import { Spark } from '../../../components/crab'
 import { IconClose } from '../../../components/icons'
 import { ToolCard } from './tools'
 import { renderMarkdown } from './markdown'
-import type { Task } from '../builtinApi'
+import type { AgentSession as Task } from '../builtinApi'
 
 export const remoteTaskView = signal<Task | null>(null)
 
-/** The Task in a task_* tool result, if the result is one. */
+/** The session in an agent_message / agent_status / agent_stop result, if the result is one. */
 export function taskOf(it: ToolItem): Task | null {
-  if (!it.name.startsWith('mcp__next__task_') || !it.result || it.result.is_error) return null
+  if (!['mcp__next__agent_message', 'mcp__next__agent_status', 'mcp__next__agent_stop'].includes(it.name) || !it.result || it.result.is_error) return null
   try {
     const t = JSON.parse(it.result.content)
     return t && typeof t.session_id === 'string' && t.module ? t as Task : null

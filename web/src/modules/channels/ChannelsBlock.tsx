@@ -2,7 +2,7 @@
 // injected prompt. Also exports the session picker used by Settings > Channels.
 
 import { useEffect, useState } from 'preact/hooks'
-import { Sheet, Switch } from '../../components/ui'
+import { Sheet } from '../../components/ui'
 import { IconChevron } from '../../components/icons'
 import { channelsVersion, toast, toastError } from '../../lib/store'
 import { navigate } from '../../lib/router'
@@ -46,13 +46,7 @@ export function SessionPicker({ open, kind, targetId, current, onPick, onClose }
   )
 }
 
-/**
- * With `pending`/`setPending`, timestamp switches are not saved here: the parent applies them with its Save button.
- * Without them, a switch saves at once.
- */
-export function ChannelsBlock({ kind, targetId, pending, setPending }: {
-  kind: TargetKind; targetId: string; pending?: Record<string, boolean>; setPending?: (p: Record<string, boolean>) => void
-}) {
+export function ChannelsBlock({ kind, targetId }: { kind: TargetKind; targetId: string }) {
   const [channels, setChannels] = useState<Channel[] | null>(null)
   const [prompt, setPrompt] = useState('')
   const [origPrompt, setOrigPrompt] = useState('')
@@ -68,15 +62,6 @@ export function ChannelsBlock({ kind, targetId, pending, setPending }: {
     setPicking(null)
     try { await channelsApi.update(c.id, { session_id: sid }); toast('Channel bound'); await load() } catch (e) { toastError(e) }
   }
-  const setStamp = async (c: Channel, v: boolean) => {
-    if (!pending || !setPending) {
-      try { await channelsApi.update(c.id, { timestamp: v }); await load() } catch (e) { toastError(e) }
-      return
-    }
-    const next = { ...pending }
-    if (v === !!c.timestamp) delete next[c.id]; else next[c.id] = v
-    setPending(next)
-  }
   const savePrompt = async (v: string) => {
     setSaving(true)
     try { const r = await channelsApi.setPrompt(kind, targetId, v); setPrompt(r.prompt); setOrigPrompt(r.prompt); toast('Channel prompt saved') } catch (e) { toastError(e) } finally { setSaving(false) }
@@ -90,7 +75,7 @@ export function ChannelsBlock({ kind, targetId, pending, setPending }: {
         {channels === null ? <div class="row"><span class="spinner" /></div> : !channels.length
           ? <div class="row press" onClick={() => navigate({ name: 'settings-section', module: 'channels', section: 'channels' })}>
             <span class="label"><span class="hint">No channel is bound to this {who}. Add one in Settings, Channels.</span></span><IconChevron class="chev" /></div>
-          : channels.map((c) => [
+          : channels.map((c) => (
             <button key={c.id} class="row press" onClick={() => setPicking(c)}>
               <span class="label">{c.name}
                 <span class="hint">{STATUS_LABEL[c.status] || c.status}{c.identity ? ` · ${c.identity}` : ''}</span>
@@ -99,12 +84,8 @@ export function ChannelsBlock({ kind, targetId, pending, setPending }: {
                 </span>
               </span>
               <IconChevron class="chev" />
-            </button>,
-            <div key={c.id + ':ts'} class="row">
-              <span class="label">Add date and time<span class="hint">Prefix messages from {c.name} with [system] and the current date and time.</span></span>
-              <Switch on={pending?.[c.id] ?? !!c.timestamp} onChange={(v) => setStamp(c, v)} label="Add date and time" />
-            </div>,
-          ])}
+            </button>
+          ))}
         <div class="field"><span class="flabel">Channel prompt</span>
           <textarea class="textarea mono" rows={10} value={prompt || def} spellcheck={false}
             onInput={(e) => { const v = (e.target as HTMLTextAreaElement).value; setPrompt(v.trim() === def.trim() ? '' : v) }} />

@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import signal
 import subprocess
 import time
@@ -197,3 +198,25 @@ def test_worker_task_path_and_inherited_environment(auto,script,monkeypatch,pyth
     assert seen[0]['PATH']==(str(python_dir)+':' if python_dir_exists else '')+'/usr/bin:/bin'
     assert seen[0].get('LANG')==lang and seen[0]['LC_ALL']=='C.UTF-8'
     if python_dir_exists: assert log.read_text().count('task-venv\n')==2
+
+
+def test_prune_old_runs_logs_and_settings(auto, tmp_path):
+    import os, time as _t
+    logs=Path(auto.cfg['logs_dir']); logs.mkdir(parents=True, exist_ok=True)
+    tid=auto.db.create_task('old','x.sh',[],'manual',None)
+    def run(age, name):
+        path=logs/name; path.write_text('x')
+        rid=auto.db.create_run(tid,'manual',str(path)); auto.db.finish_run(rid,0)
+        with sqlite3.connect(auto.db.path) as c: c.execute('UPDATE runs SET started_at=? WHERE id=?',(_t.time()-age,rid))
+        return rid, path
+    old, old_log=run(5*86400,'a.log'); last, last_log=run(4*86400,'b.log'); fresh, fresh_log=run(60,'c.log')
+    stray=logs/'stray.log'; stray.write_text('x'); os.utime(stray,(_t.time()-5*86400,)*2)
+    assert auto.cfg['log_retention_days']==3
+    assert auto.manager.prune()==2
+    assert not old_log.exists() and not last_log.exists() and fresh_log.exists() and not stray.exists()
+    assert auto.db.get_run(old) is None and auto.db.get_run(fresh)
+    # 0 keeps everything; logs_dir moves new logs.
+    target=tmp_path/'ext'
+    r=auto.client.patch('/api/automations/settings',json={'log_retention_days':0,'logs_dir':str(target)}).json()
+    assert r['log_retention_days']==0 and r['logs_dir']==str(target) and target.is_dir()
+    assert auto.manager.prune()==0

@@ -414,7 +414,7 @@ export function Chat({ agentId, sessionId }: { agentId: string; sessionId: strin
 
       {watched && <SubagentPanel conn={conn} tool={watched} items={children.get(watched.id) || []}
         task={watchedTask} />}
-      {!watched && remoteTaskView.value && <RemoteTaskPanel key={remoteTaskView.value.task_id} task={remoteTaskView.value} />}
+      {!watched && remoteTaskView.value && <RemoteTaskPanel key={remoteTaskView.value.session_id} task={remoteTaskView.value} />}
       <div class="chat-scroll" ref={scroller} onScroll={onScroll}
         onTouchStart={markUser} onTouchMove={markUser} onTouchEnd={markUser} onWheel={markUser} onKeyDown={markUser} onMouseDown={markUser}>
         <div class="chat-inner">

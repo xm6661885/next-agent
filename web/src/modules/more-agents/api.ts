@@ -5,13 +5,13 @@ import type { Attachment, Item } from '../../lib/types'
 
 export interface ConfigOption { id: string; name: string; category?: string; type: 'select'; currentValue: string; options: { value: string; name: string; description?: string }[] }
 export interface AgentStatus { running: number; live: number; pending: number; last_session: { id: string; title: string; updated_at: string; preview: string } | null }
-export type AgentKind = 'acp' | 'codex'
+export type AgentKind = 'acp' | 'acp_stdio' | 'codex'
 export interface AgentCapabilities { images: boolean; steer: boolean; modes: boolean; local_cwd: boolean }
 export interface Model { id: string; model: string; displayName: string; description: string; supportedReasoningEfforts: { reasoningEffort: string; description: string }[]; defaultReasoningEffort: string }
 
 interface BaseAgent {
   id: string; kind: AgentKind; name: string; avatar: string; description: string; group: string
-  cwd: string; as_subagent: boolean; created_at: string; order: number
+  cwd: string; reachable: boolean; timestamp: boolean; builtin_tools: boolean; created_at: string; order: number
   status?: AgentStatus; info?: { name: string; title?: string; version?: string } | null
   capabilities?: AgentCapabilities; recent?: MoreSession[]
 }
@@ -19,11 +19,15 @@ export interface AcpAgent extends BaseAgent {
   kind: 'acp'; host: string; port: number; token: string
   config_defaults: Record<string, string>
 }
+export interface AcpStdioAgent extends BaseAgent {
+  kind: 'acp_stdio'; command: string; args: string[]; env: Record<string, string>
+  config_defaults: Record<string, string>
+}
 export interface CodexAgent extends BaseAgent {
   kind: 'codex'; command: string; args: string[]; env: Record<string, string>
   model: string; effort: string; mode: 'full-access' | 'auto' | 'read-only'; instructions: string
 }
-export type MoreAgent = AcpAgent | CodexAgent
+export type MoreAgent = AcpAgent | AcpStdioAgent | CodexAgent
 export type SessionState = 'offline' | 'connecting' | 'idle' | 'running' | 'interrupting'
 export interface MoreSession {
   id: string; agent_id: string; kind: AgentKind; cwd: string; remote_id: string | null

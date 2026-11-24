@@ -45,12 +45,12 @@ export function toolSummary(it: ToolItem): { verb: string; arg: string } {
     const t = n.slice(11)
     const label: Record<string, string> = {
       history_list: 'History', history_search: 'Search history', history_read: 'Read history', agents_list: 'List agents',
-      task_create: 'Delegate', task_status: 'Task status', task_send: 'Message task', task_stop: 'Stop task', task_list: 'Tasks' }
+      agent_message: 'Message agent', agent_status: 'Agent status', agent_stop: 'Stop agent', agent_sessions: 'Agent sessions' }
     if (t === 'wake_create') {
       const when = String(i.at || i.cron || (i.every_minutes ? `every ${i.every_minutes} min` : '') || (i.in_minutes ? `in ${i.in_minutes} min` : '') || '')
       return { verb: 'Wake scheduled', arg: short([i.title, when].filter(Boolean).join(' \u00b7 '), 90) }
     }
-    return { verb: label[t] || t, arg: short(i.title || i.prompt || i.query || i.agent_id || i.task_id || i.session_id || '', 70) }
+    return { verb: label[t] || t, arg: short(i.title || i.text || i.prompt || i.query || i.agent_id || i.session_id || '', 70) }
   }
   if (n.startsWith('mcp__')) {
     const [, server, ...rest] = n.split('__')
@@ -119,7 +119,7 @@ export function ToolCard({ it, children }: { it: ToolItem; children?: Item[] }) 
           {autoOpenable && !running && !err && <DiffStat it={it} />}
           {isTask && <ViewAgent id={it.tool_use_id} />}
           {wakeId && <button class="tool-view" onClick={() => navigate({ name: 'automation-task', taskId: wakeId })}>Open</button>}
-          {remote && <button class="tool-view" onClick={() => { remoteTaskView.value = remoteTaskView.value?.task_id === remote.task_id ? null : remote }}>{remoteTaskView.value?.task_id === remote.task_id ? 'Hide' : 'Watch'}</button>}
+          {remote && <button class="tool-view" onClick={() => { remoteTaskView.value = remoteTaskView.value?.session_id === remote.session_id ? null : remote }}>{remoteTaskView.value?.session_id === remote.session_id ? 'Hide' : 'Watch'}</button>}
         </div>
       )}
       {!expanded && isTask && running && children && children.length > 0 && (

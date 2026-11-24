@@ -14,7 +14,7 @@ from .items import ItemBuilder, is_synthetic_message
 TERMINAL={'completed','failed','stopped','killed'}
 from .options import build_options, options_key
 from .permissions import PermissionRegistry
-from .config import now
+from .config import now, stamp
 from .pricing import process_cost
 
 log = logging.getLogger(__name__)
@@ -377,7 +377,19 @@ class SessionRuntime:
             if typ=='set_model' and self.session.get('sdk_session_id'):
                 self.emit(self.items.notice('info',f"Model switched to {command[1] or 'default'}"))
 
+    def stamped(self, content):
+        """Prefix the model-visible text with the local time when the agent has `timestamp` on (not slash commands)."""
+        if not self.manager.session_agent(self.session).timestamp: return content
+        if isinstance(content,str): return content if content.lstrip().startswith('/') else stamp()+content
+        blocks=list(content)
+        first=next((i for i,b in enumerate(blocks) if b.get('type')=='text'),None)
+        if first is None: return [{'type':'text','text':stamp().strip()},*blocks]
+        if blocks[first]['text'].lstrip().startswith('/'): return content
+        blocks[first]={**blocks[first],'text':stamp()+blocks[first]['text']}
+        return blocks
+
     async def _query(self, content, item_id=None, priority=None):
+        content=self.stamped(content)
         sdk_id=self.session.get('sdk_session_id') or self.fresh_session_id or self.cli_sid
         found=self.items.find(item_id) if item_id else None
         message={'type':'user','message':{'role':'user','content':content},'parent_tool_use_id':None,'session_id':sdk_id}

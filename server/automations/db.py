@@ -538,6 +538,29 @@ class DB:
             conn.close()
             return [dict(r) for r in rows]
 
+    def prune_runs(self, before):
+        """Delete finished runs that started before `before` (epoch); returns their log paths."""
+        with _lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute("SELECT id, log_path FROM runs WHERE finished_at IS NOT NULL AND started_at < ? "
+                                    "AND id NOT IN (SELECT MAX(id) FROM runs WHERE finished_at IS NOT NULL GROUP BY task_id)",
+                                    (before,)).fetchall()
+                conn.executemany("DELETE FROM runs WHERE id = ?", [(r['id'],) for r in rows])
+                conn.commit()
+            finally: conn.close()
+        return [r['log_path'] for r in rows if r['log_path']]
+
+    def log_paths(self):
+        conn = self._connect()
+        try: return {r[0] for r in conn.execute("SELECT log_path FROM runs WHERE log_path IS NOT NULL")}
+        finally: conn.close()
+
+    def vacuum(self):
+        conn = sqlite3.connect(self.path, timeout=30)
+        try: conn.execute('VACUUM'); conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        finally: conn.close()
+
     def get_run(self, run_id):
         with _lock:
             conn = self._connect()
