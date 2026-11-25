@@ -403,7 +403,7 @@ export function Chat({ agentId, sessionId }: { agentId: string; sessionId: strin
             <span class="t2">
               {agent?.name}
               {state === 'queued' ? ' · waiting for a free slot' : state === 'starting' ? <> · <Spark size={11} /> loading</> : ''}
-              {ctx ? ` · ${Math.round(ctx.percent)}% context` : ''}
+              {ctx ? ` · ${Math.round(ctx.percent ?? (ctx.max ? (ctx.used / ctx.max) * 100 : 0))}% context` : ''}
             </span>
           </span>
         </button>
@@ -841,7 +841,7 @@ function ControlsSheet({ open, onClose, conn, agent, mode, onMode, onModel, onRe
           <div><b>{session?.turns || 0}</b><span>Turns</span></div>
           <div><b>{ctx ? `${fmtTokens(ctx.used)}` : '-'}</b><span>{ctx ? `of ${fmtTokens(ctx.max)} context` : 'Context'}</span></div>
         </div>
-        {ctx && <div class="ctx-bar"><span style={{ width: `${Math.min(100, ctx.percent)}%` }} /></div>}
+        {ctx && <div class="ctx-bar"><span style={{ width: `${Math.min(100, ctx.percent ?? (ctx.max ? (ctx.used / ctx.max) * 100 : 0))}%` }} /></div>}
         <div class="menu" style={{ padding: '10px 0 0' }}>
           <button onClick={() => { close(); onRename() }}><IconEdit /> Rename</button>
           <button onClick={onFork}><IconFork /> Fork conversation</button>

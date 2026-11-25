@@ -15,7 +15,7 @@ export interface Task {
   last_exit_code: number | null; last_finished_run_id: number | null; failure_acked: boolean
   action?: 'script' | 'wake'; wake?: WakeInfo | null; run_count?: number
 }
-export interface WakeInfo { module?: 'agents' | 'more_agents'; agent_id: string; prompt: string; source_session_id: string | null; max_runs: number | null; until: number | null; cwd?: string | null }
+export interface WakeInfo { module?: 'agents'; agent_id: string; prompt: string; source_session_id: string | null; max_runs: number | null; until: number | null; cwd?: string | null }
 export interface Group { id: number; name: string; task_count: number }
 export interface Run { id: number; task_id: number; started_at: number; finished_at: number | null; exit_code: number | null; trigger: string; log_path: string | null; session_id?: string | null }
 export interface LogChunk { text: string; offset: number; done: boolean; exit_code: number | null; finished_at: number | null }

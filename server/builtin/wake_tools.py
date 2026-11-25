@@ -50,7 +50,6 @@ def schedule(t):
 
 
 def wake_tools(builtin, caller):
-    module = caller['module']
     def service(): return builtin.core.modules['automations']
 
     def check_prompt(prompt):
@@ -76,7 +75,7 @@ def wake_tools(builtin, caller):
         return at, a.every_minutes * 60 if a.every_minutes else None, a.cron
 
     def check_recurring_cap(skip=None):
-        if sum(1 for t in service().list_wakes(caller['agent_id'], module=module)
+        if sum(1 for t in service().list_wakes(caller['agent_id'])
                if t['task_kind'] == 'recurring' and t['enabled'] and t['id'] != skip) >= MAX_RECURRING:
             raise ValueError(f'at most {MAX_RECURRING} enabled recurring wakes per agent; cancel one first (wake_list)')
 
@@ -88,10 +87,9 @@ def wake_tools(builtin, caller):
         if at is not None and (a.max_runs or a.until): raise ValueError('max_runs and until only apply to recurring wakes')
         if at is None: check_recurring_cap()
         cwd = None
-        if module == 'more_agents':
-            try: cwd = builtin.core.bridge.view('more_agents', caller['session_id']).get('cwd')
-            except Exception: cwd = None
-        t = await service().create_wake(caller['agent_id'], a.title.strip(), a.prompt, module=module, cwd=cwd,
+        try: cwd = builtin.core.bridge.view('agents', caller['session_id']).get('cwd')
+        except Exception: cwd = None
+        t = await service().create_wake(caller['agent_id'], a.title.strip(), a.prompt, cwd=cwd,
                                         at=at, every=every, cron=cron,
                                         source_session_id=caller['session_id'], max_runs=a.max_runs,
                                         until=epoch(a.until) if a.until else None)
@@ -100,7 +98,7 @@ def wake_tools(builtin, caller):
     async def edit(a):
         sent = a.model_fields_set - {'id'}
         if not sent: raise ValueError('nothing to change')
-        current = next((t for t in service().list_wakes(caller['agent_id'], module=module) if t['id'] == a.id), None)
+        current = next((t for t in service().list_wakes(caller['agent_id']) if t['id'] == a.id), None)
         if current is None: raise ValueError('Wake not found for this agent')
         if a.prompt is not None: check_prompt(a.prompt)
         if 'title' in sent and a.title is None or 'prompt' in sent and a.prompt is None:
@@ -109,14 +107,14 @@ def wake_tools(builtin, caller):
         one_off = when[0] is not None if when else current['task_kind'] == 'one_off'
         wake = dict(current['wake'])
         if a.prompt is not None: wake['prompt'] = a.prompt
-        if 'max_runs' in sent: wake['max_runs'] = a.max_runs          # null clears
+        if 'max_runs' in sent: wake['max_runs'] = a.max_runs
         if 'until' in sent: wake['until'] = epoch(a.until) if a.until else None
         if one_off:
             if ('max_runs' in sent and a.max_runs) or ('until' in sent and a.until):
                 raise ValueError('max_runs and until only apply to recurring wakes')
             wake['max_runs'] = wake['until'] = None
         elif current['task_kind'] == 'one_off' or not current['enabled']: check_recurring_cap(a.id)
-        t = service().update_wake(caller['agent_id'], a.id, module=module, title=a.title.strip() if a.title else None, wake=wake,
+        t = service().update_wake(caller['agent_id'], a.id, title=a.title.strip() if a.title else None, wake=wake,
                                   timing=when)
         return dict(id=t['id'], title=t['description'], kind=t['task_kind'], schedule=schedule(t),
                     next_run_at=iso(t['next_run_at']), max_runs=t['wake'].get('max_runs'),
@@ -126,11 +124,11 @@ def wake_tools(builtin, caller):
         return [dict(id=t['id'], title=t['description'], kind=t['task_kind'], schedule=schedule(t),
                      next_run_at=iso(t['next_run_at']), runs=t['run_count'],
                      source_session_id=t['wake'].get('source_session_id'), prompt=t['wake']['prompt'][:200])
-                for t in service().list_wakes(caller['agent_id'], module=module)
+                for t in service().list_wakes(caller['agent_id'])
                 if t['enabled'] and (t['task_kind'] == 'recurring' or t['one_off_state'] == 'pending')]
 
     async def cancel(a):
-        service().cancel_wake(caller['agent_id'], a.id, module=module)
+        service().cancel_wake(caller['agent_id'], a.id)
         return {'ok': True}
 
     return [

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 
+
 class DataDir:
     def __init__(self, root=None):
         self.root = Path(root or os.getenv('NEXT_AGENT_DATA') or Path(__file__).resolve().parents[1] / 'data').expanduser().resolve()
@@ -9,13 +10,17 @@ class DataDir:
         self.core_config = self.config_dir / 'core.toml'
         self.agents_config = self.config_dir / 'agents.toml'
         self.secret = self.root / 'core' / 'secret.key'
-        self.sessions = self.root / 'agents' / 'sessions.json'
-        self.agents = self.root / 'agents' / 'profiles'
-        self.uploads = self.root / 'agents' / 'uploads'
+        self.agents_root = self.root / 'agents'
+        self.sessions = self.agents_root / 'sessions.json'
+        self.agents = self.agents_root / 'profiles'
+        self.uploads = self.agents_root / 'uploads'
+        self.items = self.agents_root / 'items'
+        self.cache = self.agents_root / 'cache'
 
     def prepare(self):
         os.umask(0o077)
-        for path in (self.root, self.config_dir, self.secret.parent, self.sessions.parent, self.agents, self.uploads):
+        for path in (self.root, self.config_dir, self.secret.parent, self.agents_root,
+                     self.agents, self.uploads, self.items, self.cache):
             path.mkdir(parents=True, exist_ok=True, mode=0o700)
             path.chmod(0o700)
 

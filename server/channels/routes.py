@@ -8,8 +8,8 @@ from ..messaging.kinds import KINDS
 EDITABLE = {'name', 'type', 'enabled', 'target_kind', 'target_id', 'session_id', 'allow_from', 'stream', 'show_thinking', 'show_tools', 'settings'}
 
 
-TARGET_KEY = {'agent': 'agents', 'more_agent': 'more_agents', 'assistant': 'assistants'}
-TARGET_ERR = {'agent': 'Unknown agent', 'more_agent': 'Unknown more agent', 'assistant': 'Unknown assistant'}
+TARGET_KEY = {'agent': 'agents', 'assistant': 'assistants'}
+TARGET_ERR = {'agent': 'Unknown agent', 'assistant': 'Unknown assistant'}
 
 
 def router(core, service):
@@ -76,12 +76,12 @@ def router(core, service):
         return {'ok': True}
 
     @api.get('/target/{kind}/{tid}')
-    async def target(kind: Literal['agent', 'more_agent', 'assistant'], tid: str):
+    async def target(kind: Literal['agent', 'assistant'], tid: str):
         return {'channels': [service.view(c) for c in service.channels() if c.target_kind == kind and c.target_id == tid],
                 'prompt': service.prompt(kind, tid), 'default_prompt': DEFAULT_PROMPT}
 
     @api.put('/target/{kind}/{tid}/prompt')
-    async def prompt(kind: Literal['agent', 'more_agent', 'assistant'], tid: str, request: Request):
+    async def prompt(kind: Literal['agent', 'assistant'], tid: str, request: Request):
         data = await request.json()
         if not isinstance(data.get('prompt'), str): raise HTTPException(422, 'prompt must be a string')
         prompts = {**service.config.data.prompts, f'{kind}:{tid}': data['prompt'].strip()}

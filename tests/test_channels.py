@@ -62,8 +62,8 @@ async def test_message_creates_bound_session_and_relays_reply(app, tmp_path):
         out = tmp_path / 'out.txt'; out.write_text('result')
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Hello', files=[('in.jpg', str(photo))]))
         sid = service.find('bot').session_id
-        assert sid and app.state.index.sessions[sid]['origin'] == 'channel' and not photo.exists()
-        runtime = app.state.manager.get_or_create(sid)
+        assert sid and app.state.store.sessions[sid]['origin'] == 'channel' and not photo.exists()
+        runtime = app.state.agents.runtime(sid)
         await until(lambda: FakeClaudeSDKClient.instances and FakeClaudeSDKClient.instances[-1].queries)
         client = FakeClaudeSDKClient.instances[-1]
         content = client.queries[-1]['message']['content']
@@ -87,7 +87,7 @@ async def test_whitelist_permission_buttons_and_commands(app):
         assert len(kind.sent) == 1 and 'Your user id is 7' in kind.sent[0]['plain'] and not service.find('bot').session_id
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Run it'))
         sid = service.find('bot').session_id
-        runtime = app.state.manager.get_or_create(sid)
+        runtime = app.state.agents.runtime(sid)
         await until(lambda: runtime.client is not None)
         ask = asyncio.create_task(runtime.permissions.make_can_use_tool()('Bash', {'command': 'ls'}, ToolPermissionContext(tool_use_id='t1')))
         await until(lambda: any(m['buttons'] for m in kind.sent))
@@ -107,36 +107,36 @@ async def test_whitelist_permission_buttons_and_commands(app):
 async def test_tool_send_and_reply_routes_to_origin_session(app, tmp_path):
     service, kind = setup(app)
     try:
-        bound = app.state.index.create('claude', 'Bound')['id']
+        bound = app.state.agents.create_session('claude', 'Bound')['id']
         service.update('bot', session_id=bound)
         await asyncio.sleep(0)
-        other = app.state.index.create('claude', 'Research')['id']
+        other = app.state.agents.create_session('claude', 'Research')['id']
         assert service.tool_channels('claude', bound) == [] and [c.id for c in service.tool_channels('claude', other)] == ['bot']
         caller = dict(module='agents', agent_id='claude', session_id=other)
         sent = await service.tool_send(caller, 'bot', 'Report ready')
         assert sent == {'channel_id': 'bot', 'chat_id': '42', 'messages': 1}
         assert kind.sent[-1]['plain'] == '[Claude · Research]\nReport ready'
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Thanks', reply_to=kind.sent[-1]['id']))
-        assert service.relays[other].thread and app.state.index.sessions[other]['title'] == 'Research'
-        assert any(x['kind'] == 'user' and x['text'].endswith('Thanks') for x in app.state.manager.get_or_create(other).items.items)
+        assert service.relays[other].thread and app.state.store.sessions[other]['title'] == 'Research'
+        assert any(x['kind'] == 'user' and x['text'].endswith('Thanks') for x in app.state.agents.runtime(other).items.items)
         # A reply thread does not consume the outbox; the next message to the bound session carries it once.
         await service.tool_send(caller, 'bot', 'B' * 3000)
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Next'))
-        bound_text = next(x['text'] for x in app.state.manager.get_or_create(bound).items.items if x['kind'] == 'user')
+        bound_text = next(x['text'] for x in app.state.agents.runtime(bound).items.items if x['kind'] == 'user')
         assert bound_text.startswith('[system] Since your last reply, other sessions sent')
         assert f'session_id {other}' in bound_text and 'Report ready' in bound_text and '[truncated 1000 chars]' in bound_text
         assert bound_text.endswith('[system] Via Telegram:\nNext')
         assert service.take_outbox('bot', bound) == ''
     finally:
-        await app.state.manager.shutdown()
+        await app.state.agents.shutdown()
 
 
 async def test_outbox_keeps_recent_and_counts_omitted(app):
     service, kind = setup(app)
-    bound = app.state.index.create('claude', 'Bound')['id']
+    bound = app.state.agents.create_session('claude', 'Bound')['id']
     service.update('bot', session_id=bound)
     await asyncio.sleep(0)
-    other = app.state.index.create('claude', 'Other')['id']
+    other = app.state.agents.create_session('claude', 'Other')['id']
     caller = dict(module='agents', agent_id='claude', session_id=other)
     for i in range(25): await service.tool_send(caller, 'bot', f'm{i}')
     block = service.take_outbox('bot', bound)
@@ -207,7 +207,7 @@ async def test_text_between_tools_is_sent_mid_turn(app):
     try:
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Go'))
         sid = service.find('bot').session_id
-        runtime = app.state.manager.get_or_create(sid)
+        runtime = app.state.agents.runtime(sid)
         await until(lambda: FakeClaudeSDKClient.instances and FakeClaudeSDKClient.instances[-1].queries)
         client = FakeClaudeSDKClient.instances[-1]
         await until(lambda: any(x['kind'] == 'user' and not x['pending'] for x in runtime.items.items))
@@ -235,19 +235,19 @@ async def test_new_command_binds_a_new_session(app):
         await app.state.manager.shutdown()
 
 
-async def test_more_agent_channel_binding_permissions_commands_and_tool_send(app, tmp_path):
+async def test_acp_agent_channel_binding_permissions_commands_and_tool_send(app, tmp_path):
     from test_more_agents_acp import Peer
     peer = Peer()
     await peer.start()
-    more = app.state.core.modules['more_agents']
-    await more.create_agent({'kind': 'acp', 'id': 'phone', 'name': 'Phone', 'host': '127.0.0.1', 'port': peer.port, 'cwd': '/'})
-    service, kind = setup(app, target_kind='more_agent', target_id='phone')
+    agents = app.state.agents
+    await agents.create_agent({'kind': 'acp', 'id': 'phone', 'name': 'Phone', 'host': '127.0.0.1', 'port': peer.port, 'cwd': '/'})
+    service, kind = setup(app, target_kind='agent', target_id='phone')
     try:
-        assert 'phone' in [t['id'] for t in service.targets()['more_agents']]
-        # Inbound message creates and binds a More Agents session, injects channel prompt, relays reply
+        assert 'phone' in [t['id'] for t in service.targets()['agents']]
+        # Inbound message creates and binds an ACP session, injects channel prompt, relays reply
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Hello ACP'))
         sid = service.find('bot').session_id
-        assert sid and more.view(sid)['origin'] == 'channel' and more.view(sid)['agent_id'] == 'phone'
+        assert sid and agents.view(sid)['origin'] == 'channel' and agents.view(sid)['agent_id'] == 'phone'
         await until(lambda: sid not in service.relays)
         assert any('Hello ACP' in m['plain'] for m in kind.sent) and kind.sent[-1]['plain'] == 'Done'
         first_prompt = next(b['text'] for r in peer.requests if r['method'] == 'session/prompt' for b in r['params']['prompt'] if b['type'] == 'text')
@@ -265,25 +265,24 @@ async def test_more_agent_channel_binding_permissions_commands_and_tool_send(app
         # /model lists ACP config options and switches them
         await service.on_command(kind, Incoming(chat_id='42', user_id='42'), 'model', 'large')
         assert 'Large' in kind.sent[-1]['plain']
-        assert more.view(sid)['config_options'][0]['currentValue'] == 'large'
+        assert agents.view(sid)['config_options'][0]['currentValue'] == 'large'
 
-        # /new creates a fresh More Agents session and binds it
+        # /new creates a fresh ACP session and binds it
         await service.on_command(kind, Incoming(chat_id='42', user_id='42'), 'new', '')
         sid2 = service.find('bot').session_id
-        assert sid2 and sid2 != sid and more.view(sid2)['origin'] == 'channel'
+        assert sid2 and sid2 != sid and agents.view(sid2)['origin'] == 'channel'
 
         # tool_send from another ACP session + reply routes back to that session
-        other = more.create_session('phone', 'Worker ACP')['id']
-        caller = dict(module='more_agents', agent_id='phone', session_id=other)
-        assert [c.id for c in service.tool_channels('phone', other, target_kind='more_agent')] == ['bot']
+        other = agents.create_session('phone', 'Worker ACP')['id']
+        caller = dict(module='agents', agent_id='phone', session_id=other)
+        assert [c.id for c in service.tool_channels('phone', other, target_kind='agent')] == ['bot']
         sent = await service.tool_send(caller, 'bot', 'ACP update')
         assert sent == {'channel_id': 'bot', 'chat_id': '42', 'messages': 1}
         assert kind.sent[-1]['plain'] == '[Phone · Worker ACP]\nACP update'
         await service.on_message(kind, Incoming(chat_id='42', user_id='42', text='Got it', reply_to=kind.sent[-1]['id']))
-        await until(lambda: any(x['kind'] == 'user' and 'Got it' in x['text'] for x in more.items(other)))
+        await until(lambda: any(x['kind'] == 'user' and 'Got it' in x['text'] for x in agents.items(other)))
         await until(lambda: other not in service.relays)
     finally:
         service.live.pop('bot', None)[1].cancel()
-        await more.close()
+        await agents.shutdown()
         await peer.close()
-        await app.state.manager.shutdown()

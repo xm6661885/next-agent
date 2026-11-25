@@ -4,7 +4,8 @@ import { useEffect, useState } from 'preact/hooks'
 import { SettingsFrame, useConfigForm } from '../../settings/Frame'
 import { Switch } from '../../../components/ui'
 import { toastError } from '../../../lib/store'
-import { api, request } from '../../../lib/api'
+import { api } from '../../../lib/api'
+import { kindLabel } from '../Home'
 
 const CATS = [
   { key: 'history', label: 'History', hint: 'Let an agent search and read its own past conversations.', tools: [
@@ -36,12 +37,11 @@ export function BuiltinMcpSettings({ title }: { title: string }) {
   const b = form?.builtin_mcp
   const set = (k: string, v: boolean) => setForm((f) => f && { ...f, builtin_mcp: { ...f.builtin_mcp, [k]: v } })
   const setText = (k: 'wake_guide' | 'wake_header' | 'mcp_url', v: string) => setForm((f) => f && { ...f, builtin_mcp: { ...f.builtin_mcp, [k]: v } })
-  const [subs, setSubs] = useState<{ module: string; id: string; name: string; description: string }[] | null>(null)
+  const [subs, setSubs] = useState<{ kind: string; id: string; name: string; description: string }[] | null>(null)
   useEffect(() => {
-    Promise.all([api.agents(), request<{ id: string; name: string; description: string; reachable: boolean }[]>('GET', '/api/more-agents/agents').catch(() => [])]).then(([a, c]) => setSubs([
-      ...a.filter((x) => x.reachable).map((x) => ({ module: 'Claude', id: x.id, name: x.name, description: x.description })),
-      ...c.filter((x) => x.reachable).map((x) => ({ module: 'More Agents', id: x.id, name: x.name, description: x.description })),
-    ])).catch(toastError)
+    api.agents().then((a) => setSubs(
+      a.filter((x) => x.reachable).map((x) => ({ kind: kindLabel(x.kind), id: x.id, name: x.name, description: x.description })),
+    )).catch(toastError)
   }, [])
   return (
     <SettingsFrame title={title} dirty={dirty} saving={saving} onSave={() => form && save({ builtin_mcp: form.builtin_mcp })}>
@@ -56,12 +56,12 @@ export function BuiltinMcpSettings({ title }: { title: string }) {
         </div>
       </>}
       {b && <>
-        <div class="group-title">More Agents</div>
+        <div class="group-title">HTTP MCP endpoint</div>
         <div class="group">
           <label class="field"><span class="flabel">Server URL</span>
             <input class="input mono" disabled={!b.enabled} value={b.mcp_url || ''} placeholder={(form?.server?.host || '').includes(':') ? `http://[::1]:${form?.server?.port ?? 18793}` : `http://127.0.0.1:${form?.server?.port ?? 18793}`}
               onInput={(e) => setText('mcp_url', (e.target as HTMLInputElement).value)} />
-            <span class="fhint">Base URL More Agents use to reach the built-in tools at /mcp/next. Empty uses loopback on this server's port ([::1] when it listens on IPv6), which works when the agent runs on this machine. Set it when a remote ACP agent connects, or the domain or port changes. Sessions pick it up on their next connect.</span>
+            <span class="fhint">Base URL Antigravity, ACP, and Codex agents use to reach the built-in tools at /mcp/next. Empty uses loopback on this server's port ([::1] when it listens on IPv6), which works when the agent runs on this machine. Set it when a remote ACP agent connects, or the domain or port changes. Sessions pick it up on their next connect.</span>
           </label>
         </div>
         <div class="group-title">Wake-up prompts</div>
@@ -93,7 +93,7 @@ export function BuiltinMcpSettings({ title }: { title: string }) {
       <div class="group">
         {!subs ? <div class="row"><span class="spinner" /></div> : !subs.length ? <div class="row"><span class="label"><span class="hint">No agent is reachable yet.</span></span></div>
           : subs.map((x) => (
-            <div key={x.module + x.id} class="row"><span class="label">{x.name}<span class="hint">{x.module} · {x.description || 'No description. The model only sees the name.'}</span></span></div>
+            <div key={x.id} class="row"><span class="label">{x.name}<span class="hint">{x.kind} · {x.description || 'No description. The model only sees the name.'}</span></span></div>
           ))}
       </div>
     </SettingsFrame>

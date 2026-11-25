@@ -15,7 +15,6 @@ from .scheduler import compute_next_run
 
 class Wake(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    module: Literal['agents', 'more_agents'] = 'agents'
     agent_id: str = Field(min_length=1)
     prompt: str
     source_session_id: str | None = None
@@ -26,7 +25,6 @@ class Wake(BaseModel):
 
 class WakePatch(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    module: Literal['agents', 'more_agents'] | None = None
     agent_id: str | None = None
     prompt: str | None = None
     source_session_id: str | None = None
@@ -103,9 +101,7 @@ def description(value):
 
 
 def wake_value(wake, agents):
-    module = wake.get('module') or 'agents'
-    allowed = agents.get(module, set()) if isinstance(agents, dict) else agents
-    if wake['agent_id'] not in allowed: raise ValueError('Agent not found')
+    if wake['agent_id'] not in agents: raise ValueError('Agent not found')
     if not wake['prompt'].strip(): raise ValueError('Wake prompt is required')
     return wake
 

@@ -101,12 +101,12 @@ export function Automations() {
             {tasks === null && <div class="auto-list">{[0, 1].map((i) => <div key={i} class="skeleton" style={{ height: '88px', borderRadius: '18px' }} />)}</div>}
             {tasks !== null && wakes.length === 0 && <Empty title="No wakes">Tap + to schedule one, or let an agent create it.</Empty>}
             <div class="auto-list">
-              {activeWakes.map((t, i) => <WakeCard key={t.id} t={t} i={i} agentName={agentName(t.wake?.agent_id || '', t.wake?.module)} onMenu={() => setMenu(t)} onToggle={() => toggle(t)} />)}
+              {activeWakes.map((t, i) => <WakeCard key={t.id} t={t} i={i} agentName={agentName(t.wake?.agent_id || '')} onMenu={() => setMenu(t)} onToggle={() => toggle(t)} />)}
             </div>
             {doneWakes.length > 0 && <>
               <button class="chip dashed" style={{ margin: '14px 0 8px' }} onClick={() => setDoneOpen(!doneOpen)}>{doneOpen ? 'Hide' : 'Show'} completed ({doneWakes.length})</button>
               {doneOpen && <div class="auto-list">
-                {doneWakes.map((t, i) => <WakeCard key={t.id} t={t} i={i} agentName={agentName(t.wake?.agent_id || '', t.wake?.module)} onMenu={() => setMenu(t)} onToggle={() => toggle(t)} />)}
+                {doneWakes.map((t, i) => <WakeCard key={t.id} t={t} i={i} agentName={agentName(t.wake?.agent_id || '')} onMenu={() => setMenu(t)} onToggle={() => toggle(t)} />)}
               </div>}
             </>}
           </> : <>

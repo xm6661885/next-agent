@@ -115,7 +115,7 @@ class Prompts:
     async def reply_more(self, pid, option_id):
         prompt = self.open.get(pid)
         if not prompt: return 'Already answered'
-        if not self.service.bridge.more_permission_reply(prompt.sid, pid, option_id):
+        if not self.service.bridge.permission_reply(prompt.sid, pid, option_id=option_id):
             self.open.pop(pid, None)
             return 'Already answered'
         return ''

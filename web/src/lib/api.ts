@@ -1,7 +1,11 @@
 // REST helpers. All requests send the auth cookie; a 401 flips the app to the login screen.
 
 import { authed } from './store'
-import type { Agent, Artifact, Attachment, ConfigForm, DirListing, Importable, MemoryFile, MemoryListing, Meta, RunningRow, SearchHit, Session, Item } from './types'
+import type {
+  Agent, AgentKindInfo, AgentModes, AgentOptions, Artifact, Attachment, CodexModel,
+  ConfigForm, ConfigOption, DirListing, Importable, Item, MemoryFile, MemoryListing,
+  Meta, RunningRow, SearchHit, Session,
+} from './types'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -39,6 +43,29 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   return res.json() as Promise<T>
 }
 
+export function uploadTo(url: string, files: File[], onProgress?: (p: number) => void): Promise<Attachment[]> {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData()
+    files.forEach((f) => fd.append('files', f, f.name))
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url)
+    xhr.withCredentials = true
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total) }
+    xhr.onload = () => {
+      if (xhr.status === 401) authed.value = false
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { resolve(JSON.parse(xhr.responseText)) } catch { reject(new ApiError(xhr.status, 'Bad response')) }
+      } else {
+        let msg = `Upload failed (${xhr.status})`
+        try { msg = JSON.parse(xhr.responseText).detail || msg } catch { /* ignore */ }
+        reject(new ApiError(xhr.status, msg))
+      }
+    }
+    xhr.onerror = () => reject(new ApiError(0, 'Upload failed. Check your connection.'))
+    xhr.send(fd)
+  })
+}
+
 const get = <T>(p: string) => request<T>('GET', p)
 const post = <T>(p: string, b?: unknown) => request<T>('POST', p, b ?? {})
 const patch = <T>(p: string, b: unknown) => request<T>('PATCH', p, b)
@@ -55,6 +82,7 @@ export const api = {
   setModels: (custom_models: string[]) => request<{ custom_models: string[]; models: string[] }>('PUT', '/api/models', { custom_models }),
   subagent: (sid: string, toolUseId: string) => get<{ agent_id: string | null; items: Item[] }>(`/api/sessions/${enc(sid)}/subagents/${enc(toolUseId)}`),
 
+  kinds: () => get<AgentKindInfo[]>('/api/agents/kinds'),
   agents: () => get<Agent[]>('/api/agents'),
   agent: (id: string) => get<Agent>(`/api/agents/${enc(id)}`),
   createAgent: (a: Partial<Agent>) => post<Agent>('/api/agents', a),
@@ -67,23 +95,29 @@ export const api = {
   getClaudeMd: (id: string) => get<{ content: string; path: string; exists: boolean }>(`/api/agents/${enc(id)}/claude-md`),
   putClaudeMd: (id: string, content: string) =>
     put<{ content: string; path: string; exists: boolean }>(`/api/agents/${enc(id)}/claude-md`, { content }),
+  testAgent: (id: string) =>
+    post<{ ok: boolean; info?: Agent['info']; config_options?: ConfigOption[]; modes?: AgentModes | null; updated_at?: string | null; models?: CodexModel[]; auth_methods?: { id: string; name: string; description?: string }[]; error?: string }>(`/api/agents/${enc(id)}/test`),
+  agentOptions: (id: string) => get<AgentOptions>(`/api/agents/${enc(id)}/options`),
+  refreshAgentOptions: (id: string) =>
+    post<{ ok: boolean; info?: Agent['info']; config_options?: ConfigOption[]; modes?: AgentModes | null; updated_at?: string | null; error?: string }>(`/api/agents/${enc(id)}/options/refresh`),
+  agentModels: (id: string) => get<CodexModel[]>(`/api/agents/${enc(id)}/models`),
   uploadAvatar: (id: string, file: File) => {
     const fd = new FormData()
     fd.append('file', file)
     return post<Agent>(`/api/agents/${enc(id)}/avatar`, fd)
   },
-  avatarUrl: (a: Agent) => `/api/agents/${enc(a.id)}/avatar?v=${enc(a.avatar)}-${enc(String(a.order))}`,
+  avatarUrl: (a: Pick<Agent, 'id' | 'avatar' | 'order'>) => `/api/agents/${enc(a.id)}/avatar?v=${enc(a.avatar)}-${enc(String(a.order))}`,
 
   sessions: (agentId: string) => get<Session[]>(`/api/agents/${enc(agentId)}/sessions`),
-  createSession: (agentId: string, title?: string) => post<Session>(`/api/agents/${enc(agentId)}/sessions`, { title }),
+  createSession: (agentId: string, title?: string, cwd?: string) =>
+    post<Session>(`/api/agents/${enc(agentId)}/sessions`, { ...(title ? { title } : {}), ...(cwd ? { cwd } : {}) }),
   tempSessions: () => get<Session[]>('/api/temp/sessions'),
-  /** Running or waiting sessions of Claude and More Agents, newest first. */
   running: () => get<RunningRow[]>('/api/running'),
   createTempSession: (cwd: string) => post<Session>('/api/temp/sessions', { cwd }),
   dirs: (path: string, hidden = false) => get<DirListing>(`/api/fs/dirs?path=${enc(path)}${hidden ? '&hidden=1' : ''}`),
   importable: (agentId: string) => get<Importable[]>(`/api/agents/${enc(agentId)}/importable`),
   importSessions: (agentId: string, ids: string[]) =>
-    post<Session[]>(`/api/agents/${enc(agentId)}/import`, { sdk_session_ids: ids }),
+    post<Session[]>(`/api/agents/${enc(agentId)}/import`, { ids, sdk_session_ids: ids }),
   searchSessions: (agentId: string, q: string) =>
     get<SearchHit[]>(`/api/agents/${enc(agentId)}/search?q=${enc(q)}`),
   deleteSessions: (ids: string[]) => post<{ ok: boolean; deleted: string[] }>('/api/sessions/delete', { ids }),
@@ -93,31 +127,12 @@ export const api = {
   markAgentRead: (aid: string) => post<{ ok: boolean; read: string[] }>(`/api/agents/${enc(aid)}/read`, {}),
   markRead: (sid: string) => post<Session>(`/api/sessions/${enc(sid)}/read`, {}),
   sleepSession: (sid: string) => post<Session>(`/api/sessions/${enc(sid)}/sleep`, {}),
+  connectSession: (sid: string, fresh = false) => post<Session>(`/api/sessions/${enc(sid)}/connect${fresh ? '?fresh=true' : ''}`, {}),
   forkSession: (sid: string, at_uuid?: string | null) => post<Session>(`/api/sessions/${enc(sid)}/fork`, { at_uuid: at_uuid ?? null }),
   items: (sid: string, before: string, limit = 200) =>
     get<{ items: Item[]; has_more: boolean }>(`/api/sessions/${enc(sid)}/items?before=${enc(before)}&limit=${limit}`),
   upload: (sid: string, files: File[], onProgress?: (p: number) => void) =>
-    new Promise<Attachment[]>((resolve, reject) => {
-      // XHR so we can show upload progress.
-      const fd = new FormData()
-      files.forEach((f) => fd.append('files', f, f.name))
-      const xhr = new XMLHttpRequest()
-      xhr.open('POST', `/api/sessions/${enc(sid)}/uploads`)
-      xhr.withCredentials = true
-      xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total) }
-      xhr.onload = () => {
-        if (xhr.status === 401) authed.value = false
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try { resolve(JSON.parse(xhr.responseText)) } catch { reject(new ApiError(xhr.status, 'Bad response')) }
-        } else {
-          let msg = `Upload failed (${xhr.status})`
-          try { msg = JSON.parse(xhr.responseText).detail || msg } catch { /* ignore */ }
-          reject(new ApiError(xhr.status, msg))
-        }
-      }
-      xhr.onerror = () => reject(new ApiError(0, 'Upload failed. Check your connection.'))
-      xhr.send(fd)
-    }),
+    uploadTo(`/api/sessions/${enc(sid)}/uploads`, files, onProgress),
 
   status: () => get<{ live: number; max_concurrent: number; queued: number; memory_mb: number }>('/api/status'),
   config: () => get<ConfigForm>('/api/config'),

@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { BackButton, Segmented, Switch, TopBar, useScrolled } from '../../components/ui'
 import { IconAlarm } from '../../components/icons'
-import { ApiError, api, request } from '../../lib/api'
+import { ApiError, api } from '../../lib/api'
 import { back, navigate } from '../../lib/router'
 import { automationsVersion, toast, toastError } from '../../lib/store'
 import type { Agent } from '../../lib/types'
+import { kindLabel } from '../agents/Home'
 import { autoApi, type Run, type Task, type TaskPayload, type WakeInfo } from './api'
 import { describeCron, describeInterval, fmtDateTime, relWhen, runOutcome, taskOutcome } from './format'
 import { MenuSheet, OutcomeBadge, attempt, deleteTask } from './ui'
@@ -27,25 +28,18 @@ export function wakeWhen(t: Task): string {
   return 'Manual'
 }
 
-interface MoreAgentRef { id: string; name: string; kind: string }
-
-function sessionRoute(w: Pick<WakeInfo, 'module' | 'agent_id'>, sessionId: string) {
-  return w.module === 'more_agents'
-    ? ({ name: 'more-agent-chat', agentId: w.agent_id, sessionId } as const)
-    : ({ name: 'chat', agentId: w.agent_id, sessionId } as const)
+function sessionRoute(w: Pick<WakeInfo, 'agent_id'>, sessionId: string) {
+  return { name: 'chat', agentId: w.agent_id, sessionId } as const
 }
 
-export function useAgentNames(): { agents: Agent[]; moreAgents: MoreAgentRef[]; name: (id: string, module?: string) => string } {
+export function useAgentNames(): { agents: Agent[]; name: (id: string) => string } {
   const [agents, setAgents] = useState<Agent[]>([])
-  const [moreAgents, setMoreAgents] = useState<MoreAgentRef[]>([])
   useEffect(() => {
     api.agents().then(setAgents).catch(() => {})
-    request<MoreAgentRef[]>('GET', '/api/more-agents/agents').then(setMoreAgents).catch(() => {})
   }, [])
   return {
     agents,
-    moreAgents,
-    name: (id, module) => (module === 'more_agents' ? moreAgents.find((a) => a.id === id)?.name : agents.find((a) => a.id === id)?.name) || id,
+    name: (id) => agents.find((a) => a.id === id)?.name || id,
   }
 }
 
@@ -99,17 +93,14 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
   const [cron, setCron] = useState(task?.schedule_type === 'cron' ? task.schedule_value || '' : '0 9 * * *')
   const [maxRuns, setMaxRuns] = useState(w?.max_runs ? String(w.max_runs) : '')
   const [until, setUntil] = useState(w?.until ? localInput(new Date(w.until * 1000)) : '')
-  const [target, setTarget] = useState(w?.agent_id ? `${w.module || 'agents'}:${w.agent_id}` : '')
+  const [target, setTarget] = useState(w?.agent_id || '')
   const [prompt, setPrompt] = useState(w?.prompt || '')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const { agents, moreAgents } = useAgentNames()
+  const { agents } = useAgentNames()
   useEffect(() => {
-    if (!target) {
-      if (agents.length) setTarget(`agents:${agents[0].id}`)
-      else if (moreAgents.length) setTarget(`more_agents:${moreAgents[0].id}`)
-    }
-  }, [agents, moreAgents])
+    if (!target && agents.length) setTarget(agents[0].id)
+  }, [agents])
   const editing = !!task
   const oneOff = kind === 'one_off'
 
@@ -117,9 +108,6 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
     setError('')
     if (!title.trim()) return setError('Title is required')
     if (!target) return setError('Pick an agent')
-    const sep = target.indexOf(':')
-    const module = (sep > 0 ? target.slice(0, sep) : 'agents') as 'agents' | 'more_agents'
-    const agentId = sep > 0 ? target.slice(sep + 1) : target
     if (!prompt.trim()) return setError('Prompt is required')
     if (oneOff && !at) return setError('Pick a date and time')
     if (!oneOff && sched === 'cron' && cron.trim().split(/\s+/).length !== 5) return setError('Cron needs five fields: minute hour day month weekday')
@@ -127,7 +115,7 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
     const mr = maxRuns.trim() ? Math.floor(Number(maxRuns)) : null
     if (mr !== null && !(mr > 0)) return setError('Max runs must be a positive number')
     const un = !oneOff && until ? Math.floor(new Date(until).getTime() / 1000) : null
-    const wake = { module, agent_id: agentId, prompt, max_runs: oneOff ? null : mr, until: un }
+    const wake = { agent_id: target, prompt, max_runs: oneOff ? null : mr, until: un }
     const body: TaskPayload = { description: title.trim(), wake }
     if (oneOff) { body.one_off_trigger = 'scheduled'; body.scheduled_at_local = at } else {
       body.schedule_type = sched
@@ -140,7 +128,7 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setSaving(false) }
   }
 
-  const allTargets = new Set([...agents.map((a) => `agents:${a.id}`), ...moreAgents.map((a) => `more_agents:${a.id}`)])
+  const allTargets = new Set(agents.map((a) => a.id))
 
   return (
     <>
@@ -150,8 +138,7 @@ function WakeForm({ task, onSaved }: { task?: Task; onSaved: (t: Task) => void }
         </label>
         <label class="field"><span class="flabel">Agent</span>
           <select class="select" value={target} onChange={(e) => setTarget(val(e))}>
-            {agents.length > 0 && <optgroup label="Claude Agents">{agents.map((a) => <option key={`agents:${a.id}`} value={`agents:${a.id}`}>{a.name}</option>)}</optgroup>}
-            {moreAgents.length > 0 && <optgroup label="More Agents">{moreAgents.map((a) => <option key={`more_agents:${a.id}`} value={`more_agents:${a.id}`}>{a.name}</option>)}</optgroup>}
+            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}{a.kind && a.kind !== 'claude' ? ` (${kindLabel(a.kind)})` : ''}</option>)}
             {target && !allTargets.has(target) && <option value={target}>{target}</option>}
           </select>
           <span class="fhint">A new session of this agent is started on every wake.</span>
@@ -258,7 +245,7 @@ export function WakePage({ id }: { id: string }) {
                 <div class="auto-meta">
                   <OutcomeBadge o={taskOutcome(t)} />
                   <span>{wakeWhen(t)}</span>
-                  <span class="auto-sep">{name(t.wake?.agent_id || '', t.wake?.module)}</span>
+                  <span class="auto-sep">{name(t.wake?.agent_id || '')}</span>
                   {t.wake?.max_runs ? <span class="auto-sep">Runs {t.run_count ?? runs.length}/{t.wake.max_runs}</span> : null}
                 </div>
               </div>

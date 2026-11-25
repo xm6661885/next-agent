@@ -4,7 +4,7 @@ import { request } from '../../lib/api'
 
 /** A session reached with agent_message (or listed by agent_sessions). */
 export interface AgentSession {
-  module: 'agents' | 'more_agents'; agent_id: string; session_id: string; title: string; state: string; created_at: number
+  module: 'agents'; agent_id: string; session_id: string; title: string; state: string; created_at: number
   delivered?: 'started' | 'steered' | 'interrupted'
   result?: { text: string; stop_reason: string; is_error: boolean; error: string | null }
 }

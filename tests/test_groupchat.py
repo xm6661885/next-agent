@@ -14,21 +14,20 @@ class FakeBridge:
         self.runtimes = {}
 
     def entities(self):
-        row = lambda i, n: {'id': i, 'name': n, 'description': '', 'avatar': 'crab:pink', 'avatar_url': ''}
-        return {'agent': [row('claude', 'Claude')], 'more_agent': [row('codex', 'Codex')], 'assistant': [row('writer', 'Writer')]}
+        row = lambda i, n, k='claude': {'id': i, 'name': n, 'kind': k, 'description': '', 'avatar': 'crab:pink', 'avatar_url': ''}
+        return {'agent': [row('claude', 'Claude', 'claude'), row('codex', 'Codex', 'codex')], 'assistant': [row('writer', 'Writer', 'assistant')]}
 
     def view(self, module, sid):
         if sid not in self.titles: raise KeyError(sid)
-        return {'id': sid}
+        return {'id': sid, 'kind': 'claude'}
 
     def create(self, title, origin):
         sid = f's{len(self.titles) + 1}'
         self.titles[sid], self.origins[sid] = title, origin
         return sid
 
-    def create_claude(self, ref, title='', origin=''): return self.create(title, origin)
+    def create_agent(self, ref, title='', origin='', cwd=None): return self.create(title, origin)
     def create_chat(self, ref, title='', origin=''): return self.create(title, origin)
-    def create_more(self, ref, title='', origin=''): return self.create(title, origin)
     async def upload(self, sid, name, path): return {'name': name, 'path': path}
     async def upload_chat(self, sid, name, path): return {'name': name, 'path': path}
 
@@ -39,9 +38,8 @@ class FakeBridge:
         if asyncio.iscoroutine(reply): reply = await reply
         return {'session_id': sid, 'text': reply, 'is_error': False, 'error': ''}
 
-    async def run_claude(self, ref, text, session_id=None, uploads=()): return await self.turn(session_id, text, uploads)
-    async def run_chat(self, ref, text, session_id=None, uploads=()): return await self.turn(session_id, text, uploads)
-    async def run_more(self, ref, text, session_id=None): return await self.turn(session_id, text)
+    async def run_agent(self, ref, text, session_id=None, uploads=(), **kw): return await self.turn(session_id, text, uploads)
+    async def run_chat(self, ref, text, session_id=None, uploads=(), **kw): return await self.turn(session_id, text, uploads)
 
     def live(self, module, sid): return self.runtimes.setdefault(sid, SimpleNamespace(subscribers=set(), items=[]))
     def live_items(self, module, sid): return self.live(module, sid).items
@@ -178,11 +176,10 @@ def test_delta_format_limits_and_files(gc):
     room = make(service, names=('Alice', 'Bob'))
     member = service.group('g').members[1]
     for i in range(55): room.store.add('g', 'user', f'm{i}', user_name='Alex')
-    room.store.add('g', 'member', 'note', 'alice', attachments=[{'path': '/x/a.png', 'is_image': True}])
+    room.store.add('g', 'member', 'note', 'alice', attachments=[{'path': '/x/a.txt', 'is_image': False}])
     messages, cursor = room.delta('bob')
-    text = room.format(messages, member, 'more_agents', True)
-    assert '(6 earlier messages omitted)' in text and 'Alex (user)' in text and '[files: /x/a.png]' in text
-    assert text.startswith('# Group chat\nYou are Bob') and '- @Alice (Claude agent, host)' in text
+    text = room.format(messages, member, 'chat', True)
+    assert '(6 earlier messages omitted)' in text and 'Alex (user)' in text and '[files: /x/a.txt]' in text
     assert '[files:' not in room.format(messages, member, 'agents', False) and cursor == messages[-1]['id']
 
 

@@ -1,5 +1,5 @@
 from claude_agent_sdk.types import AssistantMessage, ToolUseBlock, UserMessage, ToolResultBlock
-from server.items import ItemBuilder
+from server.agents.kinds.claude.items import ItemBuilder
 
 def test_late_assistant_copy_keeps_tool_result():
     b=ItemBuilder()
@@ -18,7 +18,7 @@ def test_tool_result_patch_has_duration():
 
 
 def test_image_meta_turn_is_synthetic():
-    from server.items import is_synthetic_user
+    from server.agents.kinds.claude.items import is_synthetic_user
     assert is_synthetic_user([{'type':'text','text':'[Image: source: /tmp/x/1.png, original 10x10]'},{'type':'image','source':{}}])
     assert is_synthetic_user('[Image: source: /tmp/x/1.png]')
     assert not is_synthetic_user('look at [Image: source: x]')

@@ -1,5 +1,5 @@
 import httpx
-from server import titles
+from server.agents.kinds.claude import titles
 from server.config import Titles
 
 

@@ -1,13 +1,13 @@
 # GroupChat protocol
 
-A group chat puts several members (Claude agents, More Agents, Chat assistants) in one conversation with the user.
+A group chat puts several members (Agents and Chat assistants) in one conversation with the user.
 Backend `server/groupchat/` (`mount(app, core)`), frontend `web/src/modules/groupchat/` (More tab). Config
 `data/config/groupchat.toml` (raw config editor key `groupchat`), data `data/groupchat/`.
 
 ## Model
 - The backend keeps the **group transcript**: who said what (user, member final replies, system notes). It is the only
   shared context.
-- Every member has its own **backing session** in its own module (Claude agent session, More Agents session, Chat
+- Every member has its own **backing session** in its own module (Agent session or Chat
   session), created on the member's first turn with `origin = "group"` and title `"<group> · <member>"`. Tools,
   thinking and private context stay there; each module compacts its own session. Sessions are reached only through
   `core.bridge`.
@@ -31,7 +31,7 @@ members get them as session uploads (images as image blocks); others get the abs
 
 ### Group prompt
 Injected into every member: appended to the system prompt for Claude agents and Chat assistants (same mechanism as the
-channel prompt), prepended to the first delivered message for More Agents. Template = group `prompt`, else
+channel prompt), prepended to the first delivered message for adapter agents (`antigravity`, `acp`, `acp_stdio`, `codex`). Template = group `prompt`, else
 `[defaults].prompt`, else the built-in one. Variables: `{group}`, `{me}`, `{members}` (one line per other member:
 `- @Name (Claude agent | coding agent | chat assistant[, host][, Telegram bot @x]): description`), `{mode}` (mode rules sentence), `{platform}` (`web`, `Telegram`).
 Built-in:
@@ -121,8 +121,8 @@ order = 0
 
 [[groups.members]]
 id = "alice"         # slug unique in the group
-kind = "agent"       # agent | more_agent | assistant
-ref = "claude"       # Claude agent id (not _temp) | More Agents agent id | Chat assistant id (not _default)
+kind = "agent"       # agent | assistant
+ref = "claude"       # Agent id (not _temp) | Chat assistant id (not _default)
 name = ""            # display name; "" = the referenced entity's name
 description = ""     # shown to the other members
 session_id = ""      # backing session; "" = created on the first turn
@@ -153,7 +153,7 @@ A member message is created with `status: "streaming"` when its turn starts and 
 ## REST (cookie auth)
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/groupchat` | | `{groups: [Group], defaults, default_prompt, platforms: [{type, label, fields}], candidates: {agent: [Cand], more_agent: [Cand], assistant: [Cand]}}` |
+| GET | `/api/groupchat` | | `{groups: [Group], defaults, default_prompt, platforms: [{type, label, fields}], candidates: {agent: [Cand], assistant: [Cand]}}` |
 | PATCH | `/api/groupchat/defaults` | `{prompt?, max_hops?, max_rounds?}` | `defaults` |
 | POST | `/api/groupchat` | editable fields | `Group` |
 | PATCH | `/api/groupchat/{gid}` | editable fields (`members` replaces the list; keep `id`/`session_id` of kept members) | `Group` |
@@ -173,7 +173,7 @@ Errors are 422 with `detail` (e.g. IM platform with a member lacking bot setting
 `bot_status: {status, error, identity}` (IM only) + `running: bool`, `unread: bool`,
 `last_message: {text, member, ts} | null`.
 `avatar` is the module's value (`crab:<color>` or `file`); `avatar_url` is set for `file`
-(`/api/agents/{id}/avatar`, `/api/more-agents/agents/{id}/avatar`, the Chat assistant avatar URL).
+(`/api/agents/{id}/avatar`, or the Chat assistant avatar URL).
 
 ## WebSocket `/api/groupchat/{gid}/ws`
 On connect the server sends `{type: "snapshot", messages (last 100), has_more, running: {member: activity}, queue: [member ids]}`

@@ -1,14 +1,14 @@
 import pytest
 from claude_agent_sdk import SystemMessage, StreamEvent, ResultMessage
-from server.items import ItemBuilder
+from server.agents.kinds.claude.items import ItemBuilder
 
 def system(subtype,**data):
     return SystemMessage(subtype=subtype,data=data)
 
 def test_activity_status_retry_thinking_and_clear(monkeypatch):
-    import server.items
+    import server.agents.kinds.claude.items as claude_items
     clock=[10.0]
-    monkeypatch.setattr(server.items.time,'monotonic',lambda:clock[0])
+    monkeypatch.setattr(claude_items.time,'monotonic',lambda:clock[0])
     builder=ItemBuilder()
     assert builder.consume(system('status',status='requesting'))[0]['activity']['kind']=='requesting'
     assert builder.consume(system('status',status=None))==[]
@@ -29,8 +29,8 @@ def test_activity_status_retry_thinking_and_clear(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_snapshot_and_disconnect_clear(app):
-    sid=app.state.index.create('claude')['id']
-    runtime=app.state.manager.get_or_create(sid)
+    sid=app.state.agents.create_session('claude')['id']
+    runtime=app.state.agents.runtime(sid)
     runtime.items.set_activity({'kind':'requesting','at':'now'})
     assert (await runtime.snapshot())['activity']['kind']=='requesting'
     await runtime._disconnect()
@@ -39,7 +39,7 @@ async def test_snapshot_and_disconnect_clear(app):
 
 def test_split_assistant_messages_match_streamed_blocks():
     from claude_agent_sdk import AssistantMessage, TextBlock, ThinkingBlock, ToolUseBlock
-    from server.items import ItemBuilder
+    from server.agents.kinds.claude.items import ItemBuilder
     b=ItemBuilder()
     ev=lambda e: b.consume(StreamEvent(uuid='s',session_id='s',event=e))
     ev({'type':'message_start','message':{'id':'m'}})
@@ -57,7 +57,7 @@ def test_split_assistant_messages_match_streamed_blocks():
 
 def test_aborted_stream_drops_ghost_tool_and_cut_off_prompt_is_notice():
     from claude_agent_sdk.types import StreamEvent, UserMessage
-    from server.items import ItemBuilder
+    from server.agents.kinds.claude.items import ItemBuilder
     b = ItemBuilder()
     ev = lambda e: StreamEvent(uuid='u', session_id='s', event=e, parent_tool_use_id=None)
     b.consume(ev({'type':'message_start','message':{'id':'m1'}}))

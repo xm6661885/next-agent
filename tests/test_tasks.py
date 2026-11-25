@@ -1,5 +1,5 @@
 from claude_agent_sdk import SystemMessage, AssistantMessage, UserMessage, ToolUseBlock, ToolResultBlock
-from server.items import ItemBuilder
+from server.agents.kinds.claude.items import ItemBuilder
 
 def sysmsg(subtype, **data):
     return SystemMessage(subtype=subtype, data={'subtype':subtype, **data})

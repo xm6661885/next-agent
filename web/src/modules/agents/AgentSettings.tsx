@@ -17,7 +17,7 @@ const GROUP_FIELDS: Record<OverrideGroup, (keyof Effective)[]> = {
 }
 
 const BLANK: Partial<Agent> = {
-  name: '', avatar: 'crab:pink', description: '', group: '', cwd: '', model: '', fallback_model: '', effort: '',
+  kind: 'claude', name: '', avatar: 'crab:pink', description: '', group: '', cwd: '', model: '', fallback_model: '', effort: '',
   thinking: 'adaptive', thinking_budget: 8000, permission_mode: 'bypassPermissions', system_prompt_mode: 'preset', system_prompt: '',
   claude_md: 'inherit', setting_sources: ['user', 'project', 'local'], tools: ['*'], auto_memory: true, allowed_tools: [], disallowed_tools: [],
   add_dirs: [], max_turns: 0, max_budget_usd: 0, env: {}, mcp_servers: {}, agents: {}, enable_file_checkpointing: true,

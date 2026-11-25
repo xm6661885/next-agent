@@ -172,14 +172,20 @@ Requests never time out. They stay open until a device answers, the user interru
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
+| GET | `/api/agents/kinds` | | `[{kind, name, description, capabilities}]` supported agent kinds (`claude`, `antigravity`, `codex`, `acp`, `acp_stdio`) |
 | GET | `/api/agents` | | `[Agent]` sorted by `order`, then `created_at` |
-| POST | `/api/agents` | partial Agent (`name` and `cwd` required; `id` optional, must match `^[a-z0-9-]{1,40}$` else `422`; when omitted it is derived from name, or `agent-<6 hex>` if the name has no ASCII letters/digits) | `Agent` (`409` if the id exists) |
+| POST | `/api/agents` | partial Agent (`kind` defaults to `"claude"`; `name` required; `id` optional, must match `^[a-z0-9-]{1,40}$` else `422`) | `Agent` (`409` if the id exists) |
 | GET | `/api/agents/{id}` | | `Agent` |
-| PATCH | `/api/agents/{id}` | partial Agent | `Agent` |
+| PATCH | `/api/agents/{id}` | partial Agent (`id` and `kind` immutable) | `Agent` |
 | DELETE | `/api/agents/{id}` | | `{ok}` (stops live sessions, removes it from config and its index entries; transcripts are kept) |
+| POST | `/api/agents/{id}/test` | | `{ok, info?, config_options?, modes?, error?}` (for adapter kinds: `antigravity`, `codex`, `acp`, `acp_stdio`) |
+| GET | `/api/agents/{id}/options` | | `{config_options, modes, updated_at}` cached options for ACP/Antigravity/Codex |
+| POST | `/api/agents/{id}/options/refresh` | | `{config_options, modes, updated_at}` live refresh |
+| GET | `/api/agents/{id}/models` | | `{models, updated_at}` cached Codex models |
+| POST | `/api/agents/{id}/models/refresh` | | `{models, updated_at}` live Codex model refresh |
 | POST | `/api/agents/reorder` | `{ids: [..]}` or `{orders: {id: int}}` | `{ok}` |
-| GET | `/api/groups` | | `{groups: [string]}` shared agent groups (Claude + More Agents), in display order |
-| PUT | `/api/groups` | `{groups: [string], renames?: {old: new}}` | `{groups}`. Replaces the shared list (unique, non-empty, at most 40 chars, else `422`). Both Claude and More Agents follow `renames` and clear dropped groups to `""`. Emits `agents_changed` (and `more_agents_changed` when More Agents change). |
+| GET | `/api/groups` | | `{groups: [string]}` agent groups, in display order |
+| PUT | `/api/groups` | `{groups: [string], renames?: {old: new}}` | `{groups}`. Replaces the list (unique, non-empty, at most 40 chars, else `422`). Agents follow `renames` and clear dropped groups to `""`. Emits `agents_changed`. |
 | GET/PUT | `/api/agents/{id}/claude-md` | PUT `{content}` | `{content, path, exists}`. With `claude_md=inherit` this reads and writes `<cwd>/CLAUDE.md`. With `custom` it uses `data/agents/profiles/<id>/CLAUDE.md`. |
 | GET | `/api/agents/{id}/avatar` | | image bytes (`404` if none) |
 | POST | `/api/agents/{id}/avatar` | multipart `file` (png/jpeg/webp/gif, at most 2 MB) | `Agent` (avatar = "file") |
@@ -217,8 +223,8 @@ Requests never time out. They stay open until a device answers, the user interru
 | GET | `/api/sessions/{sid}/files/stat` | `?path=<absolute path>` | `{name, size, mime, is_image}` with the same access rule, else `404` |
 | GET | `/api/config` | | `ConfigForm` (below) |
 | PATCH | `/api/config` | partial `ConfigForm` (`server` and `defaults` merge key by key; `pricing` replaces the whole table; `host`, `port`, `default_file_output_prompt` and `default_genui_prompt` are ignored) | `ConfigForm`. `422 {detail}` on invalid values. Comments in the config files are kept. |
-| GET/PUT | `/api/config/raw` | `?file=core\|agents\|more_agents\|chat\|workflow\|automations\|asr\|imagegen` (default `agents`); PUT `{content}` | `{content, file, path}`. Raw text of `data/config/<file>.toml`. In `core`, `password_hash` is masked as `"***"`; PUT keeps the existing hash when it sees `"***"`. PUT validates that file's schema and returns `400 {detail}` on invalid TOML or schema; the owning module reloads at once. Unknown `file`: `400`. |
-| GET | `/api/settings/overview` | | `{version, files: [{file, path, mtime}], modules: {agents: {agents, more_agents_agents, sessions}, chat: {assistants, providers, sessions}, workflow: {workflows, runs}}}` counts for the settings home page |
+| GET/PUT | `/api/config/raw` | `?file=core\|agents\|chat\|workflow\|automations\|asr\|imagegen\|channels\|groupchat` (default `agents`); PUT `{content}` | `{content, file, path}`. Raw text of `data/config/<file>.toml`. In `core`, `password_hash` is masked as `"***"`; PUT keeps the existing hash when it sees `"***"`. PUT validates that file's schema and returns `400 {detail}` on invalid TOML or schema; the owning module reloads at once. Unknown `file`: `400`. |
+| GET | `/api/settings/overview` | | `{version, files: [{file, path, mtime}], modules: {agents: {agents, sessions}, chat: {assistants, providers, sessions}, workflow: {workflows, runs}}}` counts for the settings home page |
 
 | GET/POST | `/api/external/send` | `prompt`, `agent_id`, `key` (query, form or JSON; key may also be `X-API-Key`), optional `session_id` | No cookie. Plain text `Message Sent` immediately, header `X-Session-Id`. Without `session_id` a new session is created. With `session_id` (1-128 chars of `A-Za-z0-9_.@-`), an existing session of that agent is reused; an unknown id creates a new session with exactly that id. `400` bad `session_id`. `403` when `server.api_key` is empty, `401` bad key, `404` unknown agent or session owned by another agent. Per agent, external messages run strictly in order: each waits until the previous turn finishes (and until the target session is idle). |
 
@@ -237,13 +243,10 @@ Errors use the FastAPI `{detail}` format.
 ```
 
 `avatar` is the agent API's avatar spec string; `cwd` is the session working directory, or `""` when unknown.
-Claude rows include sessions in `running` or `interrupting`, or with `pending > 0` permission requests,
-including `_temp` sessions with the temporary agent's name/avatar and each session's cwd. Queued, starting,
-idle and offline sessions without pending permissions are excluded. The response combines Claude rows with
-rows returned by every other registered module object exposing a synchronous callable `running()`.
-All providers return this same row shape; modules without a callable provider contribute no rows.
-More Agents rows use `module: "more_agents"` for both ACP and Codex, including running/interrupting sessions
-and sessions with pending permissions or questions. Their `pending` is the combined permission and question count.
+Rows include sessions across all agent kinds (`claude`, `antigravity`, `codex`, `acp`, `acp_stdio`) in `running` or
+`interrupting`, or with `pending > 0` permission/question requests, including `_temp` sessions. Queued, starting,
+idle and offline sessions without pending requests are excluded. All agent rows use `module: "agents"` with `kind`.
+The response combines Agents rows with rows returned by every other registered module object exposing a synchronous callable `running()`.
 
 ### ConfigForm
 ```jsonc
@@ -292,10 +295,11 @@ Config stays in the central `data/config/` directory; generated data belongs to 
 | Path | Owner / contents |
 |---|---|
 | `data/core/secret.key` | core: authentication cookie signing key |
-| `data/agents/sessions.json` | Claude Agents: session index and upload records |
-| `data/agents/profiles/<agent-id>/` | Claude Agents: uploaded `avatar.*` and custom `CLAUDE.md` |
-| `data/agents/uploads/<session-id>/` | Claude Agents: fallback uploads when the session cwd is unavailable |
-| `data/more_agents/` | More Agents: sessions, transcripts, uploads, avatars and Codex model caches |
+| `data/agents/sessions.json` | Agents: unified session index (with `kind` per session) and upload records |
+| `data/agents/items/<session-id>.jsonl` | Agents: persisted transcript items for adapter kinds (`antigravity`, `codex`, `acp`, `acp_stdio`) |
+| `data/agents/profiles/<agent-id>/` | Agents: uploaded `avatar.*` and custom `CLAUDE.md` |
+| `data/agents/uploads/<session-id>/` | Agents: uploaded session attachments |
+| `data/agents/cache/` | Agents: cached ACP/Antigravity options and Codex models |
 | `data/chat/` | Chat: sessions, messages, uploads, assistant files and memory |
 | `data/workflow/` | Workflow: `app.db`, plugins and workspace |
 | `data/automations/` | Automations: `autotask.db`, logs, scripts and task Python environment |
@@ -303,17 +307,6 @@ Config stays in the central `data/config/` directory; generated data belongs to 
 | `data/imagegen/` | Image generation: jobs, references, masks and outputs |
 
 Other modules keep generated data under `data/<module-dir>/`. `NEXT_AGENT_DATA` changes the entire data root.
-Before starting on an existing installation, run `python scripts/migrate/core.py --data DIR` (preview with
-`--dry-run`). It moves the old root-level `secret.key`, `sessions.json`, `uploads/`, and
-`agents/<agent-id>/` profiles to the paths above, skipping destinations that already exist. It rewrites only upload
-record paths beginning with the old absolute `DIR/uploads/` prefix, leaving cwd uploads unchanged, using a
-temporary file and rename without creating backups in `data/`. Before migrations, the integrator copies the
-whole data directory to `~/Deprecated`. If both upload directories exist, resolve that collision
-before rerunning; their records retain the old paths until then. The script is safe to rerun; the server uses only
-the new paths and does no layout migration at startup. Then run
-`uv run python scripts/migrate/more_agents.py --data DIR` (also supports `--dry-run`) to migrate ACP config,
-sessions, attachments, workflow cards and Claude session parents; see
-`docs/protocol-more-agents.md` for the migration contract.
 
 ### Config files
 Everything lives in `data/config/` as per-module TOML files. Each module owns one file and reloads it within 2 seconds
@@ -322,8 +315,7 @@ when it changes on disk. Comments are kept on every write.
 | File | Owner | Tables |
 |---|---|---|
 | `core.toml` | core | `[server]`: `host`, `port`, `password_hash`, `api_key` (external API), and the Claude CLI setup shared by Agents and Workflow: `cli_path`, `max_concurrent`, `anthropic_base_url`, `anthropic_api_key` |
-| `agents.toml` | Agents (Claude) | `groups`, `[defaults]`, `[pricing]`, `[builtin_mcp]`, `[titles]`, `[[agents]]`, `[temp_agent]`, `[extensions]` |
-| `more_agents.toml` | More Agents | see `docs/protocol-more-agents.md` |
+| `agents.toml` | Agents | `groups`, `[defaults]`, `[pricing]`, `[builtin_mcp]`, `[titles]`, `[[agents]]` (all 5 kinds: `claude`, `antigravity`, `codex`, `acp`, `acp_stdio`), `[temp_agent]`, `[extensions]` |
 | `chat.toml` | Chat | see `docs/protocol-chat.md` |
 | `workflow.toml` | Workflow | see `docs/protocol-workflow.md` |
 | `automations.toml` | Automations | see `docs/protocol-automations.md` |

@@ -53,11 +53,13 @@ class Relay:
     async def run(self):
         try:
             if self.module == 'agents':
-                for request in [p.request for p in self.runtime.permissions.pending.values()]:
-                    await self.permission(request)
-            elif self.module == 'more_agents':
-                for request, _ in list(self.runtime.permissions.values()):
-                    await self.permission(request)
+                perms = getattr(self.runtime, 'permissions', None)
+                if hasattr(perms, 'pending'):
+                    for request in [p.request for p in perms.pending.values()]:
+                        await self.permission(request)
+                elif isinstance(perms, dict):
+                    for request, _ in list(perms.values()):
+                        await self.permission(request)
             last_edit = last_typing = 0.0
             dirty = False
             while True:

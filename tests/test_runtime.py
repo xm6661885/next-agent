@@ -3,7 +3,7 @@ import time
 import pytest
 from claude_agent_sdk import StreamEvent, AssistantMessage, UserMessage, ResultMessage, TextBlock, ToolUseBlock, ToolResultBlock
 from conftest import FakeClaudeSDKClient
-from server.items import item
+from server.agents.kinds.claude.items import item
 
 async def until(predicate,timeout=2):
     end=time.monotonic()+timeout
@@ -18,7 +18,7 @@ def result(sid,cost,turns=1):
 
 @pytest.mark.asyncio
 async def test_send_steer_stream_result_cost(app):
-    manager=app.state.manager; sid=app.state.index.create('claude')['id']; r=manager.get_or_create(sid)
+    manager=app.state.agents.claude_kind.rm; sid=app.state.store.create_session('claude','claude')['id']; r=manager.get_or_create(sid)
     r.emit(r.items.pending_user('first',[], 'c1'))
     r.submit(('send',{'content':[{'type':'text','text':'first'}]}))
     await until(lambda:r.state=='running' and len(FakeClaudeSDKClient.instances)==1)
@@ -47,7 +47,7 @@ async def test_send_steer_stream_result_cost(app):
 
 @pytest.mark.asyncio
 async def test_interrupt_reaper_reader_death(app):
-    manager=app.state.manager; sid=app.state.index.create('claude')['id']; r=manager.get_or_create(sid)
+    manager=app.state.agents.claude_kind.rm; sid=app.state.store.create_session('claude','claude')['id']; r=manager.get_or_create(sid)
     r.submit(('send',{'content':[{'type':'text','text':'go'}]}))
     await until(lambda:r.state=='running')
     c=FakeClaudeSDKClient.instances[-1]
@@ -70,8 +70,8 @@ async def test_interrupt_reaper_reader_death(app):
 
 @pytest.mark.asyncio
 async def test_concurrency_cap(app):
-    manager=app.state.manager; manager.semaphore=asyncio.Semaphore(1)
-    s1=app.state.index.create('claude')['id']; s2=app.state.index.create('claude')['id']
+    manager=app.state.agents.claude_kind.rm; manager.semaphore=asyncio.Semaphore(1)
+    s1=app.state.store.create_session('claude','claude')['id']; s2=app.state.store.create_session('claude','claude')['id']
     r1=manager.get_or_create(s1); r2=manager.get_or_create(s2)
     r1.submit(('send',{'content':[{'type':'text','text':'one'}]}))
     await until(lambda:r1.state=='running')
@@ -85,7 +85,7 @@ async def test_concurrency_cap(app):
 
 @pytest.mark.asyncio
 async def test_tool_result_and_resize(app):
-    from server.runtime import ResizableSemaphore
+    from server.agents.kinds.claude.runtime import ResizableSemaphore
     from claude_agent_sdk import AssistantMessage, ToolUseBlock, ToolResultBlock
     gate=ResizableSemaphore(1)
     await gate.acquire()
@@ -95,7 +95,8 @@ async def test_tool_result_and_resize(app):
     gate.resize(2)
     await until(waiter.done)
     gate.release(); gate.release()
-    sid=app.state.index.create('claude')['id']; r=app.state.manager.get_or_create(sid)
+    rm=app.state.agents.claude_kind.rm
+    sid=app.state.store.create_session('claude','claude')['id']; r=rm.get_or_create(sid)
     r.submit(('send',{'content':[{'type':'text','text':'read'}]}))
     await until(lambda:r.state=='running')
     client=FakeClaudeSDKClient.instances[-1]
@@ -104,26 +105,28 @@ async def test_tool_result_and_resize(app):
     client.push(result(sid,.1))
     await until(lambda:r.state=='idle' and any(x['kind']=='tool' for x in r.items.items))
     assert next(x for x in r.items.items if x['kind']=='tool')['result']['content']=='contents'
-    await app.state.manager.stop(sid)
+    await rm.stop(sid)
 
 @pytest.mark.asyncio
 async def test_connect_failure_fails_pending_send(app,monkeypatch):
-    import server.runtime
+    import server.agents.kinds.claude.runtime as claude_runtime
     class Failing(FakeClaudeSDKClient):
         async def connect(self): raise RuntimeError('cannot start')
-    monkeypatch.setattr(server.runtime,'ClaudeSDKClient',Failing)
-    sid=app.state.index.create('claude')['id']; r=app.state.manager.get_or_create(sid)
+    monkeypatch.setattr(claude_runtime,'ClaudeSDKClient',Failing)
+    rm=app.state.agents.claude_kind.rm
+    sid=app.state.store.create_session('claude','claude')['id']; r=rm.get_or_create(sid)
     r.emit(r.items.pending_user('hello',[],'c'))
     r.submit(('send',{'content':[{'type':'text','text':'hello'}]}))
     await until(lambda:any(e.get('item',{}).get('kind')=='notice' for e in r.ring))
     assert r.state=='offline'
     assert not next(x for x in r.items.items if x['kind']=='user')['pending']
     assert any(e.get('item',{}).get('kind')=='notice' and 'cannot start' in e['item']['text'] for e in r.ring)
-    await app.state.manager.stop(sid)
+    await rm.stop(sid)
 
 @pytest.mark.asyncio
 async def test_effort_restarts_idle_client(app):
-    sid=app.state.index.create('claude')['id']; r=app.state.manager.get_or_create(sid)
+    rm=app.state.agents.claude_kind.rm
+    sid=app.state.store.create_session('claude','claude')['id']; r=rm.get_or_create(sid)
     r.submit(('send',{'content':[{'type':'text','text':'go'}]}))
     await until(lambda:r.state=='running')
     first=FakeClaudeSDKClient.instances[-1]
@@ -134,19 +137,20 @@ async def test_effort_restarts_idle_client(app):
     second=FakeClaudeSDKClient.instances[-1]
     assert not first.connected and second.connected
     assert second.options.effort=='high' and second.options.resume==sid
-    await app.state.manager.stop(sid)
+    await rm.stop(sid)
 
 @pytest.mark.asyncio
 async def test_edit_rewinds_history_and_echo(app,monkeypatch):
-    import server.runtime
-    sid=app.state.index.create('claude',sdk_session_id='sdk-old')['id']
-    r=app.state.manager.get_or_create(sid)
+    import server.agents.kinds.claude.runtime as claude_runtime
+    rm=app.state.agents.claude_kind.rm
+    sid=app.state.store.create_session('claude','claude',sdk_session_id='sdk-old')['id']
+    r=rm.get_or_create(sid)
     history=[item('user',text='one',attachments=[],uuid='u1',pending=False,client_id=None),
              item('text',text='answer',streaming=False),
              item('user',text='two',attachments=[],uuid='u2',pending=False,client_id=None),
              item('text',text='later',streaming=False)]
-    monkeypatch.setattr(server.runtime,'load_items',lambda *a:history)
-    monkeypatch.setattr(server.runtime,'transcript_parent',lambda *a:'parent-entry')
+    monkeypatch.setattr(claude_runtime,'load_items',lambda *a:history)
+    monkeypatch.setattr(claude_runtime,'transcript_parent',lambda *a:'parent-entry')
     r.submit(('send',{'content':[{'type':'text','text':'prior'}]}))
     await until(lambda:r.state=='running')
     FakeClaudeSDKClient.instances[-1].push(result('sdk-old',.1))
@@ -164,16 +168,17 @@ async def test_edit_rewinds_history_and_echo(app,monkeypatch):
     assert not next(x for x in r.items.items if x['kind']=='user')['pending']
     assert r.truncate_uuid is None
     assert [x.get('uuid') for x in await r.all_items() if x['kind']=='user']==['u1','echo-1']
-    await app.state.manager.stop(sid)
+    await rm.stop(sid)
 
 @pytest.mark.asyncio
 async def test_edit_first_message_fresh_and_rewind_files(app,monkeypatch):
-    import server.runtime
-    sid=app.state.index.create('claude',sdk_session_id='sdk-old',fork_of={'session_id':'other','at_uuid':'u1'})['id']
-    r=app.state.manager.get_or_create(sid)
+    import server.agents.kinds.claude.runtime as claude_runtime
+    rm=app.state.agents.claude_kind.rm
+    sid=app.state.store.create_session('claude','claude',sdk_session_id='sdk-old',fork_of={'session_id':'other','at_uuid':'u1'})['id']
+    r=rm.get_or_create(sid)
     history=[item('user',text='one',attachments=[],uuid='u1',pending=False,client_id=None)]
-    monkeypatch.setattr(server.runtime,'load_items',lambda *a:history)
-    monkeypatch.setattr(server.runtime,'transcript_parent',lambda *a:None)
+    monkeypatch.setattr(claude_runtime,'load_items',lambda *a:history)
+    monkeypatch.setattr(claude_runtime,'transcript_parent',lambda *a:None)
     payload={'uuid':'u1','content':[{'type':'text','text':'edited'}],'text':'edited',
              'attachments':[],'client_id':'c','rewind_files':True}
     r.submit(('edit',payload))
@@ -184,12 +189,13 @@ async def test_edit_first_message_fresh_and_rewind_files(app,monkeypatch):
     assert r.session['sdk_session_id'] is None and r.session['fork_of'] is None
     assert second.queries[0]['session_id']==second.options.session_id
     await until(lambda:r.truncate_uuid is None)
-    await app.state.manager.stop(sid)
+    await rm.stop(sid)
 
 @pytest.mark.asyncio
 async def test_edit_refused_while_running(app):
-    sid=app.state.index.create('claude',sdk_session_id='sdk-old')['id']
-    r=app.state.manager.get_or_create(sid)
+    rm=app.state.agents.claude_kind.rm
+    sid=app.state.store.create_session('claude','claude',sdk_session_id='sdk-old')['id']
+    r=rm.get_or_create(sid)
     r.submit(('send',{'content':[{'type':'text','text':'go'}]}))
     await until(lambda:r.state=='running')
     client=FakeClaudeSDKClient.instances[-1]
@@ -197,12 +203,12 @@ async def test_edit_refused_while_running(app):
                        'text':'edited','attachments':[],'client_id':'c','rewind_files':False}))
     await until(lambda:any(e['type']=='error' for e in r.ring))
     assert len(client.queries)==1
-    await app.state.manager.stop(sid)
+    await rm.stop(sid)
 
 @pytest.mark.asyncio
 async def test_adaptive_warm_and_unread(app):
-    manager=app.state.manager; manager.config.config.defaults.idle_mode='adaptive'
-    s1=app.state.index.create('claude')['id']; s2=app.state.index.create('claude')['id']
+    manager=app.state.agents.claude_kind.rm; manager.config.config.defaults.idle_mode='adaptive'
+    s1=app.state.store.create_session('claude','claude')['id']; s2=app.state.store.create_session('claude','claude')['id']
     r1=manager.get_or_create(s1); r2=manager.get_or_create(s2)
     manager.warm(r1)
     await until(lambda:r1.state=='idle')
@@ -224,7 +230,7 @@ async def test_adaptive_warm_and_unread(app):
 
 @pytest.mark.asyncio
 async def test_never_mode_skips_reaper(app):
-    manager=app.state.manager; sid=app.state.index.create('claude')['id']; r=manager.get_or_create(sid)
+    manager=app.state.agents.claude_kind.rm; sid=app.state.store.create_session('claude','claude')['id']; r=manager.get_or_create(sid)
     manager.config.config.defaults.idle_mode='never'
     manager.config.config.defaults.idle_timeout_min=.0001
     r.submit(('warm',))
@@ -239,12 +245,12 @@ async def test_never_mode_skips_reaper(app):
 @pytest.mark.asyncio
 async def test_per_agent_idle_settings_and_temp(app,tmp_path):
     from server.config import TempAgent
-    manager=app.state.manager
+    manager=app.state.agents.claude_kind.rm
     defaults=manager.config.config.defaults
     defaults.idle_mode='timer'; defaults.idle_timeout_min=.0001
     manager.config.config.temp_agent=TempAgent(override_groups=['idle'],idle_mode='adaptive',adaptive_keep=1)
-    normal=app.state.index.create('claude')['id']
-    temp=app.state.index.create('_temp',cwd=str(tmp_path))['id']
+    normal=app.state.store.create_session('claude','claude')['id']
+    temp=app.state.store.create_session('_temp','claude',cwd=str(tmp_path))['id']
     regular=manager.get_or_create(normal); temporary=manager.get_or_create(temp)
     manager.warm(regular)
     assert regular.state=='offline' and regular.worker is None
@@ -264,10 +270,10 @@ async def test_per_agent_idle_settings_and_temp(app,tmp_path):
 
 @pytest.mark.asyncio
 async def test_agent_idle_override_controls_warm(app):
-    manager=app.state.manager
+    manager=app.state.agents.claude_kind.rm
     agent=manager.agent('claude')
     agent.override_groups=['idle']; agent.idle_mode='adaptive'; agent.adaptive_keep=2
-    first=app.state.index.create('claude')['id']; second=app.state.index.create('claude')['id']
+    first=app.state.store.create_session('claude','claude')['id']; second=app.state.store.create_session('claude','claude')['id']
     r1=manager.get_or_create(first); r2=manager.get_or_create(second)
     manager.warm(r1); await until(lambda:r1.state=='idle')
     manager.warm(r2); await until(lambda:r2.state=='idle')
@@ -280,7 +286,8 @@ async def test_set_model_failure_restores_override(app,monkeypatch):
         if model=='nope': raise Exception("Model 'nope' not found")
         self.model=model
     monkeypatch.setattr(FakeClaudeSDKClient,'set_model',bad)
-    sid=app.state.index.create('claude')['id']; r=app.state.manager.get_or_create(sid)
+    rm=app.state.agents.claude_kind.rm
+    sid=app.state.store.create_session('claude','claude')['id']; r=rm.get_or_create(sid)
     r.submit(('send',{'content':[{'type':'text','text':'go'}]}))
     await until(lambda:r.state=='running')
     FakeClaudeSDKClient.instances[-1].push(result(sid,.1))
@@ -292,12 +299,12 @@ async def test_set_model_failure_restores_override(app,monkeypatch):
     ev=await asyncio.wait_for(q.get(),2)
     assert ev['type']=='error' and 'not found' in ev['message']
     assert r.session['overrides']['model']=='sonnet'
-    assert app.state.index.sessions[sid]['overrides']['model']=='sonnet'
-    await app.state.manager.stop(sid)
+    assert app.state.store.sessions[sid]['overrides']['model']=='sonnet'
+    await rm.stop(sid)
 
 
 async def test_agent_timestamp_prefixes_model_text_only(app):
-    manager=app.state.manager; sid=app.state.index.create('claude')['id']; r=manager.get_or_create(sid)
+    manager=app.state.agents.claude_kind.rm; sid=app.state.store.create_session('claude','claude')['id']; r=manager.get_or_create(sid)
     manager.agent('claude').timestamp=True
     try:
         r.emit(r.items.pending_user('hi',[],'c1'))

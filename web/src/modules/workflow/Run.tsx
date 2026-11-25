@@ -5,7 +5,7 @@ import { BackButton, Segmented, TopBar, confirmDialog } from '../../components/u
 import { Spark } from '../../components/crab'
 import { IconChevron, IconCopy } from '../../components/icons'
 import { back, navigate } from '../../lib/router'
-import { agents, liveSessions, moduleSessions, toastError } from '../../lib/store'
+import { agents, liveSessions, toastError } from '../../lib/store'
 import { catalog, fmtSecs, loadCatalog, schemaMap, subscribeRun, wfApi, type Block, type Json, type PluginSchema, type Run as RunInfo } from './api'
 import { LOOP_TYPES, branchesOf, buildTree, previewText } from './defs'
 import { WfIcon } from './icons'
@@ -24,19 +24,19 @@ function OutBox({ text, result }: { text: string; result?: boolean }) {
   )
 }
 
-/** A Claude or More Agent session started by an agent card; opens the normal chat page. */
+/** An agent session started by an agent card; opens the normal chat page. */
 function SessionLink({ s }: { s: AgentLink }) {
-  const live = s.module === 'more_agents' ? moduleSessions.value[s.session_id] : liveSessions.value[s.session_id]
-  const name = s.module === 'agents' ? (s.agent_id === '_temp' ? 'Temporary chat' : agents.value?.find((a) => a.id === s.agent_id)?.name || s.agent_id) : s.agent_id
+  const live = liveSessions.value[s.session_id]
+  const name = s.agent_id === '_temp' ? 'Temporary chat' : agents.value?.find((a) => a.id === s.agent_id)?.name || s.agent_id
   const running = live?.state === 'running' || live?.state === 'interrupting'
   const open = (e: Event) => {
     e.stopPropagation()
-    navigate(s.module === 'more_agents' ? { name: 'more-agent-chat', agentId: s.agent_id, sessionId: s.session_id } : { name: 'chat', agentId: s.agent_id, sessionId: s.session_id })
+    navigate({ name: 'chat', agentId: s.agent_id, sessionId: s.session_id })
   }
   return (
     <button class="row press wf-session" onClick={open}>
-      <span class="wf-block-icon">{running ? <Spark size={16} /> : <WfIcon name={s.module === 'more_agents' ? 'plug' : 'agent'} size={18} />}</span>
-      <span class="label">{name}<span class="hint">{s.module === 'more_agents' ? 'More Agent session' : 'Claude session'}{live?.title ? ` · ${live.title}` : ''}{running ? ' · running' : live?.pending ? ' · needs you' : ''}</span></span>
+      <span class="wf-block-icon">{running ? <Spark size={16} /> : <WfIcon name="agent" size={18} />}</span>
+      <span class="label">{name}<span class="hint">Agent session{live?.title ? ` · ${live.title}` : ''}{running ? ' · running' : live?.pending ? ' · needs you' : ''}</span></span>
       <IconChevron class="chev" />
     </button>
   )

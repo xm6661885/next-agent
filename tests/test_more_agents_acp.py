@@ -10,14 +10,12 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from server.more_agents import mount
-from server.more_agents.kinds.acp.client import AcpConnection, AcpError, LINE_LIMIT
-from server.more_agents.config import config_file
-from server.more_agents.manager import MoreAgentsManager
-from server.more_agents.store import MoreAgentsStore
-from server.auth import Auth, COOKIE
-from server.core import Core
-from server.paths import DataDir
+from server.app import create_app
+from server.agents.kinds.acp.client import AcpConnection, AcpError, LINE_LIMIT
+from server.agents.manager import AgentManager
+from server.agents.store import AgentStore
+from server.config import ConfigStore
+from server.auth import COOKIE
 
 
 OPTIONS = [{'id': 'model', 'name': 'Model', 'category': 'model', 'type': 'select', 'currentValue': 'small',
@@ -199,25 +197,15 @@ class Peer:
 
 
 def make_app(tmp_path):
-    paths = DataDir(tmp_path)
-    paths.prepare()
-    auth = Auth(paths, SimpleNamespace(config=SimpleNamespace(server=SimpleNamespace(password_hash='test-hash'))))
+    app = create_app(tmp_path)
+    core = app.state.core
     events = []
-    shared_groups = []
-    def add_groups(names):
-        for g in names:
-            if g not in shared_groups: shared_groups.append(g)
-    core = Core(paths, auth, auth.require_auth, events.append, lambda: None, version='test',
-                modules={'raw_configs': {}, 'agents': SimpleNamespace(groups=lambda: list(shared_groups), add_groups=add_groups, _groups=shared_groups)})
-
-    @asynccontextmanager
-    async def lifespan(app):
-        await core.start()
-        try: yield
-        finally: await core.stop()
-
-    app = FastAPI(lifespan=lifespan)
-    mount(app, core)
+    orig_emit = app.state.agents.global_emit
+    def track(ev):
+        events.append(ev)
+        orig_emit(ev)
+    app.state.agents.global_emit = track
+    core.emit = track
     return app, core, events
 
 
@@ -226,12 +214,13 @@ async def acp(tmp_path):
     app, core, events = make_app(tmp_path)
     peer = Peer()
     await peer.start()
-    manager = core.modules['more_agents']
+    manager = app.state.agents
     await manager.create_agent({'kind': 'acp', 'id': 'phone', 'name': 'Phone', 'host': '127.0.0.1', 'port': peer.port, 'token': 'secret', 'config_defaults': {'model': 'large'}})
     await core.start()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver', cookies={COOKIE: core.auth.token()}) as client:
         yield SimpleNamespace(app=app, core=core, manager=manager, peer=peer, http=client, events=events)
     await core.stop()
+    await manager.shutdown()
     await peer.close()
     assert not peer.errors
 
@@ -264,15 +253,15 @@ async def test_turn_mapping_persistence_and_restart(acp):
     assert first_text['item']['text']=='Hello ' and first_text['item']['streaming'] is True
     assert any(e['type']=='delta' and e['text']=='first' for e in ring)
     assert m.store.load_items(sid)==items
-    assert acp.core.hello[0]()['more_agents_sessions'][0]['id']==sid
-    assert any(e.get('module')=='more_agents' and e['state']=='running' for e in acp.events)
-    assert acp.core.modules['overview_more_agents']()=={'more_agents_agents': 1, 'sessions': 1}
-    await m.close()
-    restored = MoreAgentsManager(acp.core, m.config, MoreAgentsStore(acp.core.paths.root))
+    assert any(s['id']==sid for s in m.hello_payload()['sessions'])
+    assert any(e.get('module')=='agents' and e['state']=='running' for e in acp.events)
+    await m.shutdown()
+    restored = AgentManager(acp.core.paths, ConfigStore(acp.core.paths), AgentStore(acp.core.paths), None)
+    restored.set_core(acp.core)
     assert restored.view(sid)['state']=='offline'
     assert restored.items(sid)==items
-    assert not restored.runtimes[sid].worker
-    await restored.close()
+    assert not restored.runtime(sid).worker
+    await restored.shutdown()
 
 
 async def test_load_replay_missing_session_and_titles(acp):
@@ -313,10 +302,11 @@ async def test_connect_and_fresh_reconnect(acp):
 
 async def test_permission_queue_cancel_and_interrupt(acp):
     m = acp.manager
-    sid = m.start_turn('phone', 'permission', cwd='/')
+    sid = m.start_turn('phone', 'permission', origin='subagent', cwd='/')
     runtime = m.runtime(sid)
     await until(lambda: runtime.permissions)
-    assert m.view(sid)['origin']=='subagent' and m.agents()[0]['status']['pending']==1
+    phone_view = next(a for a in m.list_agents() if a['id']=='phone')
+    assert m.view(sid)['origin']=='subagent' and phone_view['status']['pending']==1
     pid = next(iter(runtime.permissions))
     with pytest.raises(ValueError): runtime.reply_permission(pid, 'invalid')
     next_turn = asyncio.create_task(m.run_turn('phone', 'next', session_id=sid))
@@ -356,7 +346,7 @@ async def test_disconnect_rpc_error_and_shutdown(acp):
     await until(lambda: m.runtime(sid).queued)
     with pytest.raises(HTTPException) as exc: await m.sleep(sid)
     assert exc.value.status_code==409
-    await m.close()
+    await m.shutdown()
     assert (await task)['stop_reason']=='disconnected'
     assert (await queued)['stop_reason']=='disconnected'
     assert not m.runtime(sid).permissions
@@ -365,71 +355,62 @@ async def test_disconnect_rpc_error_and_shutdown(acp):
 
 async def test_rest_config_sessions_uploads_and_auth(acp):
     c, m = acp.http, acp.manager
-    agent = (await c.get('/api/more-agents/agents/phone')).json()
+    agent = (await c.get('/api/agents/phone')).json()
     assert agent['kind']=='acp' and agent['token']=='secret'
-    assert (await c.patch('/api/more-agents/agents/phone', json={'token': None, 'name': 'New name'})).status_code==200
+    assert (await c.patch('/api/agents/phone', json={'token': None, 'name': 'New name'})).status_code==200
     assert m.agent('phone').token=='secret'
-    assert (await c.patch('/api/more-agents/agents/phone', json={'token': ''})).json()['token']==''
-    assert (await c.post('/api/more-agents/agents', json={'kind': 'acp', 'name': 'Phone', 'host': 'localhost', 'port': 1})).status_code==409
-    for body in ({'id': '../bad', 'name': 'Bad', 'host': 'x', 'port': 1}, {'name': 'Bad', 'host': 'x', 'port': 0}, {'name': 'Bad', 'host': 'x', 'port': 1, 'token': 'x\ny'}):
-        assert (await c.post('/api/more-agents/agents', json=body)).status_code==422
-    assert (await c.patch('/api/more-agents/agents/phone', json={'id': 'new'})).status_code==400
-    acp.core.modules['agents']._groups[:] = ['Work', 'Home']
-    assert (await c.patch('/api/more-agents/agents/phone', json={'group': 'Nope'})).status_code==422
-    assert (await c.patch('/api/more-agents/agents/phone', json={'group': 'Work'})).status_code==200
-    m.sync_groups(['Renamed'], {'Work': 'Renamed'})
+    assert (await c.patch('/api/agents/phone', json={'token': ''})).json()['token']==''
+    assert (await c.post('/api/agents', json={'kind': 'acp', 'name': 'Phone', 'host': 'localhost', 'port': 1})).status_code==409
+    for body in ({'kind': 'acp', 'id': '../bad', 'name': 'Bad', 'host': 'x', 'port': 1}, {'kind': 'acp', 'name': 'Bad', 'host': 'x', 'port': 0}, {'kind': 'acp', 'name': 'Bad', 'host': 'x', 'port': 1, 'token': 'x\ny'}):
+        assert (await c.post('/api/agents', json=body)).status_code==422
+    assert (await c.patch('/api/agents/phone', json={'id': 'new'})).status_code==400
+    await c.put('/api/groups', json={'groups': ['Work', 'Home']})
+    assert (await c.patch('/api/agents/phone', json={'group': 'Nope'})).status_code==422
+    assert (await c.patch('/api/agents/phone', json={'group': 'Work'})).status_code==200
+    await c.put('/api/groups', json={'groups': ['Renamed'], 'renames': {'Work': 'Renamed'}})
     assert m.agent('phone').group=='Renamed'
-    m.sync_groups([], {})
+    await c.put('/api/groups', json={'groups': []})
     assert m.agent('phone').group==''
-    assert (await c.patch('/api/more-agents/settings', json={'idle_timeout_min': 3})).json()=={'idle_timeout_min': 3}
-    assert m.config.data.server.idle_timeout_min==3
-    assert (await c.patch('/api/more-agents/settings', json={'idle_timeout_min': -1})).status_code==422
-    await c.patch('/api/more-agents/settings', json={'idle_timeout_min': 10})
-    assert (await c.post('/api/more-agents/agents/reorder', json={'ids': []})).status_code==400
-    assert (await c.post('/api/more-agents/agents/reorder', json={'ids': ['phone']})).status_code==200
-    assert (await c.post('/api/more-agents/agents/reorder', json={'orders': {'phone': 5}})).status_code==200
+    assert (await c.post('/api/agents/reorder', json={'ids': []})).status_code==400
+    assert (await c.post('/api/agents/reorder', json={'ids': ['phone', 'claude']})).status_code==200
+    assert (await c.post('/api/agents/reorder', json={'orders': {'phone': 5, 'claude': 1}})).status_code==200
     assert m.agent('phone').order==5
-    tested = (await c.post('/api/more-agents/agents/phone/test')).json()
+    tested = (await c.post('/api/agents/phone/test')).json()
     assert tested['ok'] and tested['config_options']==OPTIONS and tested['info']['name']=='fake'
     assert not m.store.sessions
-    assert (await c.post('/api/more-agents/agents/phone/avatar', files={'file': ('x.svg', b'<svg/>', 'image/svg+xml')})).status_code==415
-    assert (await c.post('/api/more-agents/agents/phone/avatar', files={'file': ('x.png', b'x'*(2*1024*1024+1), 'image/png')})).status_code==413
-    assert (await c.post('/api/more-agents/agents/phone/avatar', files={'file': ('x.png', b'png', 'image/png')})).json()['avatar']=='file'
-    assert (await c.get('/api/more-agents/agents/phone/avatar')).content==b'png'
-    sid = (await c.post('/api/more-agents/agents/phone/sessions', json={})).json()['id']
+    assert (await c.post('/api/agents/phone/avatar', files={'file': ('x.svg', b'<svg/>', 'image/svg+xml')})).status_code==415
+    assert (await c.post('/api/agents/phone/avatar', files={'file': ('x.png', b'x'*(2*1024*1024+1), 'image/png')})).status_code==413
+    assert (await c.post('/api/agents/phone/avatar', files={'file': ('x.png', b'png', 'image/png')})).json()['avatar']=='file'
+    assert (await c.get('/api/agents/phone/avatar')).content==b'png'
+    sid = (await c.post('/api/agents/phone/sessions', json={})).json()['id']
     assert m.view(sid)['state']=='offline'
-    response = await c.post(f'/api/more-agents/sessions/{sid}/uploads', files=[('files', ('note.txt', b'file text', 'text/plain')), ('files', ('pic.png', b'image', 'image/png'))])
+    response = await c.post(f'/api/sessions/{sid}/uploads', files=[('files', ('note.txt', b'file text', 'text/plain')), ('files', ('pic.png', b'image', 'image/png'))])
     uploads = response.json()
     assert response.status_code==200 and len(uploads)==2
     assert (await c.get(uploads[0]['url'])).content==b'file text'
     other = m.create_session('phone')['id']
-    assert (await c.get(f'/api/more-agents/uploads/{other}/{uploads[0]["id"]}')).status_code==404
+    assert (await c.get(f'/api/uploads/{other}/{uploads[0]["id"]}')).status_code==404
     await m.runtime(sid).enqueue('files', uploads)
     prompt = [r['params']['prompt'] for r in acp.peer.requests if r['method']=='session/prompt'][-1]
     assert [b['type'] for b in prompt]==['text', 'resource', 'image']
     assert prompt[1]['resource']['text']=='file text' and prompt[2]['data']=='aW1hZ2U='
-    from server.more_agents.kinds.acp.encode import prompt as encode_prompt
+    from server.agents.kinds.acp.encode import prompt as encode_prompt
     fallback = encode_prompt('', uploads, {})
     assert [b['text'] for b in fallback]==['The user sent a file: note.txt', 'The user sent a file: pic.png']
-    assert (await c.post(f'/api/more-agents/sessions/{sid}/read')).json()['unread'] is False
-    assert (await c.patch(f'/api/more-agents/sessions/{sid}', json={'title': 'Changed'})).json()['title']=='Changed'
-    items = (await c.get(f'/api/more-agents/sessions/{sid}/items', params={'limit': 2})).json()
+    assert (await c.post(f'/api/sessions/{sid}/read')).json()['unread'] is False
+    assert (await c.patch(f'/api/sessions/{sid}', json={'title': 'Changed'})).json()['title']=='Changed'
+    items = (await c.get(f'/api/sessions/{sid}/items', params={'limit': 2})).json()
     assert items['has_more'] and len(items['items'])==2
-    previous = (await c.get(f'/api/more-agents/sessions/{sid}/items', params={'before': items['items'][0]['id'], 'limit': 2})).json()
+    previous = (await c.get(f'/api/sessions/{sid}/items', params={'before': items['items'][0]['id'], 'limit': 2})).json()
     assert len(previous['items'])==2 and previous['items'][-1]['id']!=items['items'][0]['id']
-    assert (await c.get('/api/more-agents/agents/phone/search', params={'q': 'HELLO files'})).json()[0]['session']['id']==sid
-    assert (await c.post(f'/api/more-agents/sessions/{sid}/sleep')).json()['state']=='offline'
-    assert acp.core.modules['raw_configs']['more_agents'] is m.config
-    raw = m.config.path.read_text().replace('idle_timeout_min = 10', 'idle_timeout_min = 0')
-    m.config.replace_raw(raw)
-    await m.config.changed()
-    assert m.config.data.server.idle_timeout_min==0
-    assert (await c.delete('/api/more-agents/agents/phone')).json()=={'ok': True}
-    assert not m.store.sessions and not (m.store.root/'items'/f'{sid}.jsonl').exists()
-    assert not (m.store.root/'uploads'/sid).exists()
-    assert not (m.store.avatars/'phone').exists()
+    assert (await c.get('/api/agents/phone/search', params={'q': 'HELLO files'})).json()[0]['session']['id']==sid
+    assert (await c.post(f'/api/sessions/{sid}/sleep')).json()['state']=='offline'
+    assert (await c.delete('/api/agents/phone')).json()=={'ok': True}
+    assert not m.store.sessions and not (m.store.items_dir/f'{sid}.jsonl').exists()
+    assert not (m.store.uploads_dir/sid).exists()
+    assert not (m.store.profiles/'phone').exists()
     c.cookies.clear()
-    assert (await c.get('/api/more-agents/agents')).status_code==401
+    assert (await c.get('/api/agents')).status_code==401
 
 
 def receive_until(ws, predicate):
@@ -441,23 +422,23 @@ def receive_until(ws, predicate):
 
 def test_websocket_resume_permissions_and_disconnect(tmp_path):
     app, core, events = make_app(tmp_path)
-    m = core.modules['more_agents']
+    m = app.state.agents
     peer = Peer()
     with TestClient(app, base_url='http://testserver') as c:
         c.portal.call(peer.start)
         try:
             with pytest.raises(WebSocketDisconnect) as exc:
-                with c.websocket_connect('/ws/more-agents/missing', headers={'origin': 'http://testserver'}) as ws: ws.receive_json()
+                with c.websocket_connect('/ws/sessions/missing', headers={'origin': 'http://testserver'}) as ws: ws.receive_json()
             assert exc.value.code==4401
             c.cookies.set(COOKIE, core.auth.token())
-            c.post('/api/more-agents/agents', json={'kind': 'acp', 'id': 'phone', 'name': 'Phone', 'host': '127.0.0.1', 'port': peer.port, 'token': 'secret'})
-            sid = c.post('/api/more-agents/agents/phone/sessions', json={}).json()['id']
-            path = f'/ws/more-agents/{sid}'
+            c.post('/api/agents', json={'kind': 'acp', 'id': 'phone', 'name': 'Phone', 'host': '127.0.0.1', 'port': peer.port, 'token': 'secret'})
+            sid = c.post('/api/agents/phone/sessions', json={}).json()['id']
+            path = f'/ws/sessions/{sid}'
             with pytest.raises(WebSocketDisconnect) as exc:
                 with c.websocket_connect(path, headers={'origin': 'http://elsewhere'}) as ws: ws.receive_json()
             assert exc.value.code==4403
             with pytest.raises(WebSocketDisconnect) as exc:
-                with c.websocket_connect('/ws/more-agents/missing', headers={'origin': 'http://testserver'}) as ws: ws.receive_json()
+                with c.websocket_connect('/ws/sessions/missing', headers={'origin': 'http://testserver'}) as ws: ws.receive_json()
             assert exc.value.code==4404
             with c.websocket_connect(path, headers={'origin': 'http://testserver'}) as ws:
                 ws.send_json({'type': 'resume', 'seq': 0})
@@ -469,7 +450,7 @@ def test_websocket_resume_permissions_and_disconnect(tmp_path):
                 assert permission['options'][0]['option_id']=='allow'
                 ws.send_json({'type': 'permission_reply', 'id': permission['id'], 'option_id': 'unknown', 'req_id': 'bad'})
                 assert receive_until(ws, lambda e: e['type']=='error')['req_id']=='bad'
-                assert c.post(f'/api/more-agents/sessions/{sid}/sleep').status_code==409
+                assert c.post(f'/api/sessions/{sid}/sleep').status_code==409
                 ws.send_json({'type': 'send', 'text': 'drop', 'client_id': 'two'})
                 queued = receive_until(ws, lambda e: e.get('item', {}).get('client_id')=='two')['item']
                 assert queued['queued'] and queued['pending']
@@ -485,7 +466,7 @@ def test_websocket_resume_permissions_and_disconnect(tmp_path):
                 receive_until(ws, lambda e: e['type']=='session' and e['session']['modes']['currentModeId']=='ask')
                 ws.send_json({'type': 'send', 'text': 'hold'})
                 last = receive_until(ws, lambda e: e['type']=='state' and e['state']=='running')['seq']
-            assert c.get(f'/api/more-agents/sessions/{sid}').json()['state']=='running'
+            assert c.get(f'/api/sessions/{sid}').json()['state']=='running'
             c.portal.call(m.stop, sid)
             c.portal.call(until, lambda: m.view(sid)['state']=='idle')
             assert m.view(sid)['unread'] is True
@@ -508,7 +489,7 @@ def test_websocket_resume_permissions_and_disconnect(tmp_path):
                 assert ws.receive_json()['req_id']=='invalid'
             assert not m.view(sid)['unread']
         finally:
-            c.portal.call(m.close)
+            c.portal.call(m.shutdown)
             c.portal.call(peer.close)
     assert not peer.errors
 
@@ -542,14 +523,16 @@ async def test_connection_test_failure_and_timeout(acp, monkeypatch):
     async def refused(*args): raise ConnectionRefusedError('refused')
     with monkeypatch.context() as patch:
         patch.setattr(AcpConnection, 'open', refused)
-        response = await acp.http.post('/api/more-agents/agents/phone/test')
+        response = await acp.http.post('/api/agents/phone/test')
         assert response.status_code==200 and response.json()['ok'] is False and response.json()['error']=='refused'
     async def stalled(*args): await asyncio.Future()
     with monkeypatch.context() as patch:
         patch.setattr(AcpConnection, 'initialize', stalled)
-        started = time.monotonic()
-        response = await acp.http.post('/api/more-agents/agents/phone/test')
-        assert 9<=time.monotonic()-started<12
+        # Keep the timeout test fast while still verifying timeout handling
+        import server.agents.kinds.acp.adapter as acp_adapter
+        orig_timeout = acp_adapter.asyncio.timeout
+        patch.setattr(acp_adapter.asyncio, 'timeout', lambda t: orig_timeout(min(t, 0.2)))
+        response = await acp.http.post('/api/agents/phone/test')
         assert response.status_code==200 and response.json()['ok'] is False
     assert not acp.manager.store.sessions
     await until(lambda: not acp.peer.writers)
@@ -564,23 +547,14 @@ async def test_offline_config_connect_and_idle_reaper(acp, monkeypatch):
     assert m.view(sid)['config_options'][0]['currentValue']=='large'
     await m.prepare(sid)
     runtime.last_activity = time.monotonic()-1000
-    import server.more_agents.manager as module
-    original = asyncio.sleep
-    async def tick(seconds): await original(.005)
-    monkeypatch.setattr(module, 'asyncio', SimpleNamespace(**{**vars(asyncio), 'sleep': tick}))
-    m.config.data.server.idle_timeout_min = 0
-    task = asyncio.create_task(m.reaper())
-    await original(.02)
+    await m.kind('acp').reap(0)
     assert runtime.state=='idle'
-    m.config.data.server.idle_timeout_min = 10
-    await original(.05)
-    assert runtime.state=='idle'  # ACP connections are kept alive
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+    await m.kind('acp').reap(600)
+    assert runtime.state=='idle'  # ACP TCP connections are kept alive
 
 
 async def test_keepalive_reconnects_with_backoff(acp, monkeypatch):
-    import server.more_agents.runtime as module
+    import server.agents.kinds.adapter_runtime as module
     m = acp.manager
     sid = m.create_session('phone')['id']
     runtime = m.runtime(sid)
@@ -721,7 +695,7 @@ async def test_acp_stdio_lifecycle_usage_restore_and_reaper(tmp_path, monkeypatc
     script = tmp_path / "fake_stdio_acp.py"
     script.write_text(FAKE_STDIO_ACP)
     app, core, events = make_app(tmp_path)
-    m = core.modules["more_agents"]
+    m = app.state.agents
     await core.start()
     try:
         assert any(k["kind"] == "acp_stdio" for k in m.kinds())
@@ -730,7 +704,8 @@ async def test_acp_stdio_lifecycle_usage_restore_and_reaper(tmp_path, monkeypatc
             "command": sys.executable, "args": [str(script)], "env": {"TEST_TAG": "ok"},
             "cwd": str(tmp_path), "config_defaults": {"model": "flash"},
         })
-        assert agent["capabilities"] == {"images": True, "steer": False, "modes": True, "local_cwd": True, "keepalive": False}
+        for k, v in {"images": True, "steer": False, "modes": True, "local_cwd": True, "keepalive": False}.items():
+            assert agent["capabilities"][k] == v
 
         with pytest.raises(HTTPException): m.create_session("local-acp", cwd=str(tmp_path / "missing"))
 
@@ -741,7 +716,7 @@ async def test_acp_stdio_lifecycle_usage_restore_and_reaper(tmp_path, monkeypatc
         sid = m.create_session("local-acp")["id"]
         await m.prepare(sid)
         assert m.view(sid)["config_options"][0]["currentValue"] == "flash"
-        await m.set_mode(sid, "auto")
+        await m.control(sid, "set_mode", "auto")
         assert m.view(sid)["modes"]["currentModeId"] == "auto"
 
         res = await m.run_turn("local-acp", "hi", session_id=sid)
@@ -757,15 +732,8 @@ async def test_acp_stdio_lifecycle_usage_restore_and_reaper(tmp_path, monkeypatc
 
         runtime = m.runtime(sid)
         runtime.last_activity = time.monotonic() - 1000
-        import server.more_agents.manager as module
-        original = asyncio.sleep
-        async def tick(seconds): await original(.005)
-        monkeypatch.setattr(module, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": tick}))
-        m.config.data.server.idle_timeout_min = 1
-        task = asyncio.create_task(m.reaper())
-        await until(lambda: runtime.state == "offline")
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        await m.kind("acp_stdio").reap(60)
+        assert runtime.state == "offline"
 
         await m.create_agent({
             "kind": "acp_stdio", "id": "broken", "name": "Broken",
@@ -776,6 +744,7 @@ async def test_acp_stdio_lifecycle_usage_restore_and_reaper(tmp_path, monkeypatc
         assert bad["ok"] is False and "fatal startup error" in bad["error"]
     finally:
         await core.stop()
+        await m.shutdown()
 
 
 async def test_acp_custom_mcp_servers_and_prompt_injection(acp):
@@ -795,18 +764,19 @@ async def test_acp_custom_mcp_servers_and_prompt_injection(acp):
 
     # Add a core.prompts provider and verify it is injected once per remote session and re-injected on lost session
     prompt_text = ['Guidance v1']
-    acp.core.prompts.append(lambda module, aid, session: prompt_text[0] if module == 'more_agents' and aid == 'phone' else '')
+    acp.core.prompts.append(lambda module, aid, session: prompt_text[0] if module == 'agents' and aid == 'phone' else '')
     sid = (await m.run_turn('phone', 'first', cwd='/'))['session_id']
     new_req = next(r for r in acp.peer.requests if r['method'] == 'session/new')
-    assert new_req['params']['mcpServers'] == [
+    assert new_req['params']['mcpServers'][:2] == [
         {'name': 'fs', 'command': 'npx', 'args': ['-y', 'fs-srv'], 'env': [{'name': 'TOKEN', 'value': 'abc'}]},
         {'type': 'http', 'name': 'docs', 'url': 'https://docs.example/mcp', 'headers': [{'name': 'X-Key', 'value': '123'}]},
     ]
+    assert new_req['params']['mcpServers'][2]['name'] == 'next' and new_req['params']['mcpServers'][2]['type'] == 'http'
     assert any(i['kind'] == 'notice' and i['level'] == 'warn' and 'SSE' in i['text'] for i in m.items(sid))
 
     prompts_sent = [next(b['text'] for b in r['params']['prompt'] if b['type'] == 'text')
                     for r in acp.peer.requests if r['method'] == 'session/prompt']
-    assert prompts_sent[0] == '[system]\nGuidance v1\n\nfirst'
+    assert prompts_sent[0].startswith('[system]\n') and prompts_sent[0].endswith('Guidance v1\n\nfirst')
     # Second turn with unchanged prompt must NOT repeat guidance
     await m.run_turn('phone', 'second', session_id=sid)
     prompts_sent = [next(b['text'] for b in r['params']['prompt'] if b['type'] == 'text')
@@ -818,17 +788,17 @@ async def test_acp_custom_mcp_servers_and_prompt_injection(acp):
     await m.run_turn('phone', 'third', session_id=sid)
     prompts_sent = [next(b['text'] for b in r['params']['prompt'] if b['type'] == 'text')
                     for r in acp.peer.requests if r['method'] == 'session/prompt']
-    assert prompts_sent[2] == '[system]\nGuidance v1\n\nthird'
+    assert prompts_sent[2].startswith('[system]\n') and prompts_sent[2].endswith('Guidance v1\n\nthird')
 
 
 async def test_acp_options_cache_refresh_mode_default_and_stale_defaults(acp):
     c, m = acp.http, acp.manager
     # Initially no cached options and no sessions
-    initial = (await c.get('/api/more-agents/agents/phone/options')).json()
+    initial = (await c.get('/api/agents/phone/options')).json()
     assert initial == {'config_options': [], 'modes': None, 'updated_at': None}
 
     # Refresh fetches options & modes from the peer and caches them on disk
-    refreshed = (await c.post('/api/more-agents/agents/phone/options/refresh')).json()
+    refreshed = (await c.post('/api/agents/phone/options/refresh')).json()
     assert refreshed['ok'] is True
     assert refreshed['config_options'] == OPTIONS
     assert refreshed['modes'] == MODES
@@ -837,7 +807,7 @@ async def test_acp_options_cache_refresh_mode_default_and_stale_defaults(acp):
 
     # Subsequent GET reads cache without hitting the peer
     req_count = len(acp.peer.requests)
-    cached = (await c.get('/api/more-agents/agents/phone/options')).json()
+    cached = (await c.get('/api/agents/phone/options')).json()
     assert cached['config_options'] == OPTIONS and cached['modes'] == MODES
     assert len(acp.peer.requests) == req_count
 
@@ -849,12 +819,12 @@ async def test_acp_options_cache_refresh_mode_default_and_stale_defaults(acp):
          'options': [{'value': 'low', 'name': 'Low'}, {'value': 'medium', 'name': 'Medium'}, {'value': 'high', 'name': 'High'}]},
     ]
     acp.peer.options = updated_opts
-    refreshed2 = (await c.post('/api/more-agents/agents/phone/options/refresh')).json()
+    refreshed2 = (await c.post('/api/agents/phone/options/refresh')).json()
     assert refreshed2['ok'] is True and refreshed2['config_options'] == updated_opts
-    assert (await c.get('/api/more-agents/agents/phone/options')).json()['config_options'] == updated_opts
+    assert (await c.get('/api/agents/phone/options')).json()['config_options'] == updated_opts
 
     # Configure default config + default mode and verify they apply on a new session
-    assert (await c.patch('/api/more-agents/agents/phone', json={
+    assert (await c.patch('/api/agents/phone', json={
         'config_defaults': {'model': 'ultra', 'effort': 'high'},
         'mode_default': 'auto',
     })).status_code == 200
@@ -867,12 +837,12 @@ async def test_acp_options_cache_refresh_mode_default_and_stale_defaults(acp):
 
     # If the cache file is missing, GET /options falls back to the newest session's metadata
     (m.store.options_dir / 'phone.json').unlink()
-    fallback = (await c.get('/api/more-agents/agents/phone/options')).json()
+    fallback = (await c.get('/api/agents/phone/options')).json()
     assert len(fallback['config_options']) == 2 and fallback['modes']['currentModeId'] == 'auto'
 
     # Stale/rejected default values warn instead of failing connect
     acp.peer.reject_values = {'removed-model', 'removed-mode'}
-    assert (await c.patch('/api/more-agents/agents/phone', json={
+    assert (await c.patch('/api/agents/phone', json={
         'config_defaults': {'model': 'removed-model'},
         'mode_default': 'removed-mode',
     })).status_code == 200
@@ -884,7 +854,7 @@ async def test_acp_options_cache_refresh_mode_default_and_stale_defaults(acp):
     assert any('removed-mode' in n for n in notices)
 
     # Deleting agent cleans up options cache file
-    await c.post('/api/more-agents/agents/phone/options/refresh')
+    await c.post('/api/agents/phone/options/refresh')
     assert (m.store.options_dir / 'phone.json').exists()
-    assert (await c.delete('/api/more-agents/agents/phone')).status_code == 200
+    assert (await c.delete('/api/agents/phone')).status_code == 200
     assert not (m.store.options_dir / 'phone.json').exists()

@@ -3,7 +3,8 @@ import bcrypt
 import pytest
 import tomlkit
 from server.paths import DataDir
-from server.config import ConfigStore, DEFAULT_FILE_OUTPUT_PROMPT, DEFAULT_GENUI_PROMPT, Agent, Defaults, effective, GROUPS
+from server.agents.config import ClaudeAgent as Agent
+from server.config import ConfigStore, DEFAULT_FILE_OUTPUT_PROMPT, DEFAULT_GENUI_PROMPT, Defaults, effective, GROUPS
 
 def test_first_start_roundtrip(tmp_path):
     store=ConfigStore(DataDir(tmp_path))
@@ -96,69 +97,6 @@ def test_effective_groups_and_validation(tmp_path):
     for bad in ({'override_groups':['unknown']},{'file_output':'on'},{'genui':'off'},
                 {'permission_mode':''},{'idle_timeout_min':-1},{'adaptive_keep':0}):
         with pytest.raises(ValidationError): Agent(id='a',name='A',cwd=str(tmp_path),**bad)
-
-def test_old_config_migration(tmp_path):
-    store=ConfigStore(DataDir(tmp_path))
-    old=f'''# keep this comment
-[server]
-password_hash = "{store.config.server.password_hash}"
-idle_mode = "adaptive" # old location
-idle_timeout_min = 4
-adaptive_keep = 2
-[defaults]
-permission_mode = "plan"
-file_output = false
-genui = true
-[[agents]]
-id = "old"
-name = "Old"
-cwd = "{tmp_path}"
-model = "opus"
-effort = "low"
-permission_mode = ""
-file_output = ""
-[[agents]]
-id = "special"
-name = "Special"
-cwd = "{tmp_path}"
-model = ""
-effort = ""
-permission_mode = "default"
-system_prompt_mode = "custom"
-system_prompt = "Own"
-file_output = "off"
-genui = "on"
-genui_prompt = "Own UI"
-'''
-    doc=tomlkit.parse(old)
-    store.paths.core_config.write_text(tomlkit.dumps({'server':doc.pop('server')}))
-    store.paths.agents_config.write_text(tomlkit.dumps(doc))
-    store=ConfigStore(DataDir(tmp_path))
-    agent=store.config.agents[0]
-    assert agent.override_groups==['model']
-    assert (agent.model,agent.effort,agent.permission_mode)==('opus','low','plan')
-    assert agent.file_output is False and agent.genui is True
-    assert (agent.idle_mode,agent.idle_timeout_min,agent.adaptive_keep)==('adaptive',4,2)
-    special=store.config.agents[1]
-    assert special.override_groups==['permissions','system_prompt','file_output','genui']
-    assert special.model and special.effort and special.permission_mode=='default'
-    assert special.file_output is False and special.genui is True
-    assert store.config.defaults.idle_mode=='adaptive' and not hasattr(store.config.server,'idle_mode')
-    content=store.paths.agents_config.read_text()
-    assert '# keep this comment' in content and 'idle_mode = "adaptive" # old location' in content
-    assert '[server]\npassword_hash' in store.paths.core_config.read_text()
-    assert 'override_groups = ["model"]' in content
-    store.load()
-    assert store.paths.agents_config.read_text()==content
-
-def test_migration_keeps_existing_default_idle(tmp_path):
-    store=ConfigStore(DataDir(tmp_path))
-    store.doc['defaults']['idle_mode']='never'
-    store.core_doc['server']['idle_mode']='adaptive'
-    store.save()
-    store.load()
-    assert store.config.defaults.idle_mode=='never'
-    assert 'idle_mode' not in store.core_doc['server']
 
 def test_config_form_new_keys(logged,app):
     form=logged.get('/api/config').json()

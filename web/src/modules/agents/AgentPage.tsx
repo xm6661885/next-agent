@@ -10,13 +10,14 @@ import { BackButton, Sheet, TopBar, confirmDialog, promptDialog, useScrolled } f
 import { IconCheck, IconCheckAll, IconChat, IconClose, IconEdit, IconFork, IconImport, IconMoon, IconMore, IconPlus, IconSearch, IconSettings, IconTrash } from '../../components/icons'
 import { fmtCost, haptic, relTime, shortPath } from '../../lib/util'
 import type { Agent, Importable, SearchHit, Session } from '../../lib/types'
+import { kindLabel } from './Home'
 
 /** Last known conversation list per agent; also seeded by the home page before it opens a chat. */
 export const sessionCache = new Map<string, Session[]>()
 
 const PAGE = 5, MORE = 20
 /** Short tag for sessions started by something other than the user. */
-export const ORIGIN: Record<string, string> = { workflow: 'Workflow', schedule: 'Scheduled', subagent: 'Subagent', external: 'API', channel: 'Channel', group: 'Group' }
+export const ORIGIN: Record<string, string> = { workflow: 'Workflow', schedule: 'Scheduled', subagent: 'Subagent', external: 'API', channel: 'Channel', group: 'Group', wake: 'Wake', agent: 'Agent' }
 /** How many rows each history entry had revealed, so Back keeps the list as long as it was. */
 const shownMemory = new Map<string, number>()
 
@@ -97,12 +98,16 @@ export function AgentPage({ agentId }: { agentId: string }) {
   const startSelect = (s: Session) => { setMenuFor(null); setSelected(new Set([s.id])) }
   const allShownSelected = selecting && shown.length > 0 && shown.every((s) => selected!.has(s.id))
   const toggleAll = () => setSelected(allShownSelected ? new Set() : new Set(shown.map((s) => s.id)))
+  const isClaude = isTemp || !agent?.kind || agent.kind === 'claude'
+  const canImport = !isTemp && (isClaude || !!agent?.capabilities?.importable)
   const removeSelected = async () => {
     const ids = [...(selected || [])]
     if (!ids.length) return
     const ok = await confirmDialog({
       title: `Delete ${ids.length} conversation${ids.length > 1 ? 's' : ''}?`,
-      body: 'They will be removed from this list and their uploads deleted. The Claude Code transcripts on disk are kept.',
+      body: isClaude
+        ? 'They will be removed from this list and their uploads deleted. The Claude Code transcripts on disk are kept.'
+        : 'They will be removed from this list and their uploads deleted.',
       confirm: 'Delete', danger: true,
     })
     if (!ok) return
@@ -156,7 +161,9 @@ export function AgentPage({ agentId }: { agentId: string }) {
     setMenuFor(null)
     const ok = await confirmDialog({
       title: 'Delete conversation?',
-      body: 'It will be removed from this list and its uploads deleted. The Claude Code transcript on disk is kept.',
+      body: isClaude
+        ? 'It will be removed from this list and its uploads deleted. The Claude Code transcript on disk is kept.'
+        : 'It will be removed from this list and its uploads deleted.',
       confirm: 'Delete', danger: true,
     })
     if (!ok) return
@@ -191,19 +198,22 @@ export function AgentPage({ agentId }: { agentId: string }) {
             <div class="agent-hero rise">
               <Avatar agent={agent} size={84} busy={anyRunning} />
               <h1 class="serif">{agent.name}</h1>
-              <div class="agent-hero-path">{isTemp ? 'Any folder, one chat at a time' : shortPath(agent.cwd)}</div>
+              <div class="agent-hero-path">
+                {isTemp ? 'Any folder, one chat at a time' : agent.cwd ? shortPath(agent.cwd) : agent.kind === 'acp' ? `${agent.host || ''}:${agent.port || ''}` : ''}
+              </div>
               {agent.description && <p class="agent-hero-desc">{agent.description}</p>}
               <div class="agent-hero-tags">
-                <span class="mtag">{agent.effective?.model || agent.model}</span>
-                {(agent.effective?.effort || agent.effort) && <span class="mtag">effort {agent.effective?.effort || agent.effort}</span>}
+                {!isTemp && <span class="mtag">{kindLabel(agent.kind)}</span>}
+                {isClaude && (agent.effective?.model || agent.model) && <span class="mtag">{agent.effective?.model || agent.model}</span>}
+                {isClaude && (agent.effective?.effort || agent.effort) && <span class="mtag">effort {agent.effective?.effort || agent.effort}</span>}
                 <span class="mtag">{merged.length} chats</span>
-                <span class="mtag">{fmtCost(totalCost)}</span>
+                {(isClaude || totalCost > 0) && <span class="mtag">{fmtCost(totalCost)}</span>}
               </div>
               <div class="agent-hero-actions">
                 <button class="btn primary" onClick={() => newChat()} disabled={creating}>
                   {creating ? <span class="spinner" /> : <IconPlus width={18} height={18} />} New chat
                 </button>
-                {!isTemp && <button class="btn" onClick={() => setImportOpen(true)}><IconImport width={18} height={18} /> Import</button>}
+                {canImport && <button class="btn" onClick={() => setImportOpen(true)}><IconImport width={18} height={18} /> Import</button>}
               </div>
             </div>
           ) : (
@@ -255,7 +265,7 @@ export function AgentPage({ agentId }: { agentId: string }) {
         {menuFor && (
           <div class="menu">
             <button onClick={() => rename(menuFor)}><IconEdit /> Rename</button>
-            <button onClick={() => fork(menuFor)}><IconFork /> Fork into a new chat</button>
+            {isClaude && <button onClick={() => fork(menuFor)}><IconFork /> Fork into a new chat</button>}
             {menuFor.state !== 'offline' && <button onClick={() => sleep(menuFor)}><IconMoon /> Put to sleep (idle)</button>}
             <button onClick={() => startSelect(menuFor)}><IconCheck /> Select multiple</button>
             <button class="danger" onClick={() => remove(menuFor)}><IconTrash /> Delete</button>
@@ -347,24 +357,27 @@ function ImportSheet({ open, agentId, onClose, onDone }: { open: boolean; agentI
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="Import from Claude Code"
+    <Sheet open={open} onClose={onClose} title="Import conversations"
       actions={<button class="btn primary small" disabled={!sel.size || busy} onClick={doImport}>Import{sel.size ? ` ${sel.size}` : ''}</button>}>
-      <p class="sheet-note">Conversations started with the Claude Code CLI in this agent's folder. Importing lets you continue them here.</p>
+      <p class="sheet-note">Existing conversations discovered for this agent. Importing lets you continue them here.</p>
       {list === null ? (
         <div style={{ display: 'flex', justifyContent: 'center', padding: '30px' }}><Spark size={26} /></div>
       ) : list.length === 0 ? (
         <div class="empty" style={{ padding: '24px' }}>Nothing new to import.</div>
       ) : (
         <div class="group">
-          {list.map((it) => (
-            <button key={it.sdk_session_id} class="row" onClick={() => toggle(it.sdk_session_id)}>
-              <span class={`check ${sel.has(it.sdk_session_id) ? 'on' : ''}`} />
-              <span class="label">
-                <span class="session-title">{it.summary || it.first_prompt || it.sdk_session_id}</span>
-                <span class="hint">{relTime(it.last_modified)}{it.git_branch ? ` on ${it.git_branch}` : ''}</span>
-              </span>
-            </button>
-          ))}
+          {list.map((it) => {
+            const id = it.sdk_session_id || it.id || ''
+            return (
+              <button key={id} class="row" onClick={() => toggle(id)}>
+                <span class={`check ${sel.has(id) ? 'on' : ''}`} />
+                <span class="label">
+                  <span class="session-title">{it.summary || it.first_prompt || id}</span>
+                  <span class="hint">{it.last_modified ? relTime(String(it.last_modified)) : ''}{it.git_branch ? ` on ${it.git_branch}` : ''}</span>
+                </span>
+              </button>
+            )
+          })}
         </div>
       )}
     </Sheet>

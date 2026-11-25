@@ -1,4 +1,4 @@
-// Agents > Running: every working or waiting session across Claude and More Agents, from GET /api/running.
+// Agents > Running: every working or waiting session across all agent kinds, from GET /api/running.
 
 import { signal } from '@preact/signals'
 import { useEffect, useRef } from 'preact/hooks'
@@ -9,14 +9,11 @@ import { Avatar, Spark } from '../../components/crab'
 import { IconBolt } from '../../components/icons'
 import { relTime, shortPath } from '../../lib/util'
 import type { RunningRow } from '../../lib/types'
-import { MoreAgentAvatar } from '../more-agents/chat/Chat'
 
-/** Last answer of /api/running. Home shows its length next to the segment label; RunningList renders it. */
 export const running = signal<RunningRow[] | null>(null)
 
 const load = () => api.running().then((r) => { running.value = r }).catch(() => {})
 
-/** Keep `running` current while the Agents home is open: fetch on mount and after each session state change. */
 export function useRunningFeed() {
   const v = runningVersion.value
   const first = useRef(true)
@@ -38,7 +35,6 @@ export function RunningList() {
       <h3 class="serif">Nothing is running.</h3>
     </div>
   )
-  // Waiting for you first, then working; the server already sorted by recency.
   const sorted = rows.slice().sort((a, b) => rank(a) - rank(b))
   return <div class="group rise" style={{ '--i': 1 }}>{sorted.map((r) => <RunningItem key={r.session_id} r={r} />)}</div>
 }
@@ -46,12 +42,10 @@ export function RunningList() {
 function RunningItem({ r }: { r: RunningRow }) {
   const busy = r.state === 'running' || r.state === 'interrupting'
   const agent = { id: r.agent_id, avatar: r.avatar, order: 0 }
-  const open = () => navigate(r.module === 'more_agents'
-    ? { name: 'more-agent-chat', agentId: r.agent_id, sessionId: r.session_id }
-    : { name: 'chat', agentId: r.agent_id, sessionId: r.session_id })
+  const open = () => navigate({ name: 'chat', agentId: r.agent_id, sessionId: r.session_id })
   return (
     <button class="row press" onClick={open}>
-      {r.module === 'more_agents' ? <MoreAgentAvatar a={agent} size={40} busy={busy} /> : <Avatar agent={agent} size={40} busy={busy} />}
+      <Avatar agent={agent} size={40} busy={busy} />
       <span class="label">
         <span class={`session-title ${r.unread ? 'unread' : ''}`}>{r.agent_name}<span class="running-title"> · {r.title || 'New conversation'}</span></span>
         {r.cwd && <span class="hint mono-label">{shortPath(r.cwd)}</span>}

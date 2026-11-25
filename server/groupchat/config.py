@@ -25,7 +25,7 @@ MODES = {'mention': 'Members speak when @mentioned; the host answers messages th
                      'You may address someone with @Name, but it does not give them an extra turn.',
          'free': 'Members discuss in rounds; answer NO_REPLY when you have nothing to add. You may address someone with '
                  '@Name, but it does not give them an extra turn.'}
-KIND_LABELS = {'agent': 'Claude agent', 'more_agent': 'coding agent', 'assistant': 'chat assistant'}
+KIND_LABELS = {'agent': 'agent', 'assistant': 'chat assistant'}
 
 
 def room_host(group):
@@ -40,7 +40,7 @@ def now(): return datetime.now(timezone.utc).isoformat()
 class Member(BaseModel):
     model_config = ConfigDict(extra='forbid')
     id: str = Field(pattern=SLUG)
-    kind: Literal['agent', 'more_agent', 'assistant']
+    kind: Literal['agent', 'assistant']
     ref: str = Field(min_length=1)
     name: str = ''
     description: str = ''
@@ -106,7 +106,7 @@ class GroupChatConfig(BaseModel):
         return value
 
 
-TEMPLATE = '''# Group chats: several members (kind agent | more_agent | assistant) talk with the user in one conversation.
+TEMPLATE = '''# Group chats: several members (kind agent | assistant) talk with the user in one conversation.
 # [defaults] prompt ("" = built-in), max_hops, max_rounds.
 # [[groups]] id, name, enabled, mode (mention | sequential | parallel | free), host, prompt, max_hops, max_rounds,
 # platform ("" | telegram), chat_id, allow_from, and [[groups.members]] id, kind, ref, name, description,

@@ -27,8 +27,8 @@ class ChannelConfig(BaseModel):
     name: str = ''
     type: str = 'telegram'
     enabled: bool = True
-    target_kind: Literal['agent', 'more_agent', 'assistant'] = 'agent'
-    target_id: str = ''           # Claude agent id, More Agent id, or Chat assistant id
+    target_kind: Literal['agent', 'assistant'] = 'agent'
+    target_id: str = ''           # Agent id or Chat assistant id
     session_id: str = ''          # bound session; empty = created on the first message
     allow_from: list[str] = Field(default_factory=list)   # sender ids; "*" = everyone; empty = nobody
     stream: bool = False
@@ -55,8 +55,8 @@ class ChannelsConfig(BaseModel):
         return value
 
 
-TEMPLATE = '''# Message channels (Telegram bots) that talk to a Claude agent, More Agent, or Chat assistant session.
-# [[channels]] id, name, type, enabled, target_kind (agent | more_agent | assistant), target_id, session_id, allow_from, stream,
+TEMPLATE = '''# Message channels (Telegram bots) that talk to an Agent or Chat assistant session.
+# [[channels]] id, name, type, enabled, target_kind (agent | assistant), target_id, session_id, allow_from, stream,
 # show_thinking, show_tools, and a [channels.settings] table for the type
 # (telegram: token, proxy).
 # [prompts] maps "<target_kind>:<target_id>" to the prompt injected into bound sessions ("" = built-in).

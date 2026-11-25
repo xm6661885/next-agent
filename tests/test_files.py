@@ -1,9 +1,9 @@
 from urllib.parse import quote
-from server.items import item
+from server.agents.kinds.claude.items import item
 
 def test_shared_files_access_and_headers(logged,app,tmp_path):
-    sid=app.state.index.create('claude')['id']
-    runtime=app.state.manager.get_or_create(sid)
+    sid=app.state.agents.create_session('claude')['id']
+    runtime=app.state.agents.runtime(sid)
     folder=tmp_path/'files'; folder.mkdir()
     image=folder/'a b.png'; image.write_bytes(b'PNG')
     html=folder/'page.html'; html.write_text('<script>bad()</script>')
@@ -23,8 +23,8 @@ def test_shared_files_access_and_headers(logged,app,tmp_path):
     assert response.headers['x-content-type-options']=='nosniff'
 
 def test_artifacts_and_tool_file_access(logged,app,tmp_path):
-    sid=app.state.index.create('claude')['id']
-    runtime=app.state.manager.get_or_create(sid)
+    sid=app.state.agents.create_session('claude')['id']
+    runtime=app.state.agents.runtime(sid)
     image=tmp_path/'chart a.png'; image.write_bytes(b'PNG')
     report=tmp_path/'report.pdf'; report.write_bytes(b'PDF')
     edit=tmp_path/'source.py'; edit.write_text('x')
@@ -58,7 +58,7 @@ def test_artifacts_and_tool_file_access(logged,app,tmp_path):
     assert logged.get(files,params={'path':str(denied)}).status_code==404
 
 def test_angle_bracket_file_url_keeps_raw_path():
-    from server.artifacts import references
+    from server.agents.kinds.claude.artifacts import references
     text = "![x](<file:///tmp/a b/it's (1).png>) [r](file:///tmp/plain.pdf)"
     paths = [p for p, *_ in references([{'kind':'text','text':text}])]
     assert paths == ["/tmp/a b/it's (1).png", '/tmp/plain.pdf']

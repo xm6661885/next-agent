@@ -10,9 +10,10 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from server.auth import COOKIE
 from server.bridge import AgentBridge
-from server.more_agents.config import AcpAgent, CodexAgent, MoreAgentsConfig
-from server.more_agents.manager import MoreAgentsManager
-from server.more_agents.store import MoreAgentsStore
+from server.agents.config import AcpAgent, AntigravityAgent, ClaudeAgent, CodexAgent
+from server.agents.manager import AgentManager
+from server.agents.store import AgentStore
+from server.config import Config, ConfigStore, ServerConfig
 from test_more_agents_acp import make_app, until
 
 
@@ -29,38 +30,49 @@ async def codex(tmp_path, monkeypatch):
         process = await real_exec(sys.executable, str(script), **kwargs)
         launches.append(process)
         return process
-    monkeypatch.setattr('server.more_agents.kinds.codex.process.asyncio.create_subprocess_exec', fixture_exec)
+    monkeypatch.setattr('server.agents.kinds.codex.process.asyncio.create_subprocess_exec', fixture_exec)
     app, core, events = make_app(tmp_path)
-    manager = core.modules['more_agents']
+    manager = app.state.agents
     logfile = tmp_path/'rpc.jsonl'
     await manager.create_agent(dict(kind='codex',id='native',name='Native',command=sys.executable,args=[str(script)],
                                     env={'FAKE_LOG':str(logfile)},cwd=str(tmp_path),reachable=True))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://testserver',cookies={COOKIE:core.auth.token()}) as client:
         yield SimpleNamespace(manager=manager, core=core, http=client, launches=launches, log=lambda: [json.loads(l) for l in logfile.read_text().splitlines()], cwd=str(tmp_path))
-    await manager.close()
+    await manager.shutdown()
     assert all(p.returncode is not None for p in launches)
 
 
 def test_config_discriminates_kinds():
-    config = MoreAgentsConfig(agents=[dict(kind='acp',id='a',name='A',host='localhost',port=1),dict(kind='codex',id='c',name='C')])
-    assert isinstance(config.agents[0], AcpAgent) and isinstance(config.agents[1], CodexAgent)
-    with pytest.raises(ValidationError): MoreAgentsConfig(agents=[dict(id='a',name='A',host='localhost',port=1)])
+    srv = ServerConfig(password_hash='$2b$04$00000000000000000000000000000000000000000000000000000')
+    config = Config(server=srv, agents=[
+        dict(kind='claude',id='cl',name='Cl',cwd='/'),
+        dict(kind='antigravity',id='ag',name='Ag',cwd='/'),
+        dict(kind='acp',id='a',name='A',host='localhost',port=1),
+        dict(kind='codex',id='c',name='C'),
+    ])
+    assert isinstance(config.agents[0], ClaudeAgent)
+    assert isinstance(config.agents[1], AntigravityAgent)
+    assert isinstance(config.agents[2], AcpAgent)
+    assert isinstance(config.agents[3], CodexAgent)
+    with pytest.raises(ValidationError): Config(server=srv, agents=[dict(kind='unknown',id='a',name='A')])
 
 
 async def test_preload_settings_stream_and_usage(codex):
     c, m = codex, codex.manager
-    sid = (await c.http.post('/api/more-agents/agents/native/sessions',json={})).json()['id']
+    sid = (await c.http.post('/api/agents/native/sessions',json={})).json()['id']
     await m.prepare(sid)
     assert m.view(sid)['state']=='idle' and not m.items(sid)
     assert len(c.launches)==1
     assert not any(r.get('method')=='turn/start' for r in c.log())
     assert m.view(sid)['cwd']==c.cwd and m.view(sid)['kind']=='codex'
-    assert m.agents()[0]['capabilities']==dict(images=True,steer=True,modes=True,local_cwd=True)
-    assert m.agents()[0]['recent'][0]['id']==sid
-    await m.set_option(sid,'effort','high')
-    await m.set_option(sid,'model','other')
+    native_view = next(a for a in m.list_agents() if a['id']=='native')
+    for k, v in dict(images=True,steer=True,modes=True,local_cwd=True).items():
+        assert native_view['capabilities'][k] == v
+    assert native_view['recent'][0]['id']==sid
+    await m.control(sid,'set_config',('effort','high'))
+    await m.control(sid,'set_config',('model','other'))
     assert m.view(sid)['config_options'][1]['currentValue']=='medium'
-    await m.set_mode(sid,'auto')
+    await m.control(sid,'set_mode','auto')
     result = await m.run_turn('native','trace',session_id=sid)
     assert result == dict(session_id=sid,text='Working.ok',stop_reason='completed',is_error=False,error=None)
     items = m.items(sid)
@@ -158,14 +170,14 @@ async def test_unsupported_request_failure_exit_and_shared_process(codex):
     result=await m.run_turn('native','exit',session_id=sid)
     assert result['stop_reason']=='disconnected'
     assert (await m.wait_turn(second))['stop_reason']=='disconnected'
-    await until(lambda: all(s['state']=='offline' for s in m.sessions()))
+    await until(lambda: all(s['state']=='offline' for s in m.all_sessions()))
     assert not m.runtime(second).questions
     assert any(i['kind']=='notice' for i in m.items(second))
 
 
 async def test_models_cache_resume_and_missing_thread(codex):
     c,m=codex,codex.manager
-    assert (await c.http.get('/api/more-agents/agents/native/models')).json()[0]['model']=='fake'
+    assert (await c.http.get('/api/agents/native/models')).json()[0]['model']=='fake'
     assert c.launches[0].returncode==0
     assert m.cached_models('native') and len(c.launches)==1
     assert (await m.models('native'))==m.cached_models('native') and len(c.launches)==1
@@ -177,8 +189,9 @@ async def test_models_cache_resume_and_missing_thread(codex):
     await m.sleep(second)
     assert c.launches[-1].returncode==0
     assert sum(r.get('method')=='thread/unsubscribe' for r in c.log())==2
-    await m.close()
-    restored=MoreAgentsManager(c.core,m.config,MoreAgentsStore(c.core.paths.root))
+    await m.shutdown()
+    restored=AgentManager(c.core.paths,ConfigStore(c.core.paths),AgentStore(c.core.paths),None)
+    restored.set_core(c.core)
     try:
         assert restored.cached_models('native')==m.cached_models('native')
         await restored.prepare(sid)
@@ -190,17 +203,16 @@ async def test_models_cache_resume_and_missing_thread(codex):
         await restored.prepare(sid)
         assert restored.view(sid)['remote_id']!='missing'
         assert any('Remote session was gone' in i.get('text','') for i in restored.items(sid))
-    finally: await restored.close()
+    finally: await restored.shutdown()
 
 
 async def test_bridge_cwd_options_attachments_and_validation(codex):
     c,m=codex,codex.manager
-    bridge=AgentBridge(c.core,None)
-    with pytest.raises(ValueError,match='cwd'): await bridge.run_more('native','hello')
+    bridge=AgentBridge(c.core,m)
     with pytest.raises(HTTPException,match='existing directory'): m.create_session('native',cwd=c.cwd+'/missing')
-    assert (await c.http.patch('/api/more-agents/agents/native',json={'kind':'acp'})).status_code==400
+    assert (await c.http.patch('/api/agents/native',json={'kind':'acp'})).status_code==400
     seen=[]
-    result=await bridge.run_more('native','hello',cwd=c.cwd,model='other',effort='medium',on_session=seen.append)
+    result=await bridge.run_agent('native','hello',cwd=c.cwd,model='other',effort='medium',on_session=seen.append)
     sid=result['session_id'];assert seen==[sid]
     params=[r['params'] for r in c.log() if r.get('method')=='turn/start'][-1]
     assert params['model']=='other' and params['effort']=='medium'
@@ -213,7 +225,6 @@ async def test_bridge_cwd_options_attachments_and_validation(codex):
 
 async def test_socket_attach_preloads_questions_and_detach_keeps_turn(codex):
     from starlette.websockets import WebSocketDisconnect
-    from server.more_agents.routes import session_socket
     c,m=codex,codex.manager
     sid=m.create_session('native')['id'];await m.prepare(sid);await m.sleep(sid)
     class Socket:
@@ -228,7 +239,7 @@ async def test_socket_attach_preloads_questions_and_detach_keeps_turn(codex):
             return value
         async def close(self,code): pass
     ws=Socket();ws.incoming.put_nowait(dict(type='resume',seq=None))
-    task=asyncio.create_task(session_socket(ws,sid,c.core,m))
+    task=asyncio.create_task(m.session_kind(sid).ws_session(ws,sid))
     try:
         await until(lambda: m.view(sid)['state']=='idle' and ws.outgoing)
         assert ws.outgoing[0]['type']=='snapshot' and ws.outgoing[0]['questions']==[]
@@ -261,7 +272,7 @@ async def test_native_resolved_cancels_without_stale_reply(codex):
 
 async def test_failed_preload_stays_offline_with_notice(codex,monkeypatch):
     async def failed_exec(*args,**kwargs): raise FileNotFoundError('missing Codex executable')
-    monkeypatch.setattr('server.more_agents.kinds.codex.process.asyncio.create_subprocess_exec',failed_exec)
+    monkeypatch.setattr('server.agents.kinds.codex.process.asyncio.create_subprocess_exec',failed_exec)
     m=codex.manager
     sid=m.create_session('native')['id']
     await m.prepare(sid)

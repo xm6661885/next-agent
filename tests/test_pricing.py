@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 from server.config import Price
-from server.pricing import lookup, process_cost
+from server.agents.kinds.claude.pricing import lookup, process_cost
 
 def test_price_lookup_and_cumulative_usage():
     prices={'Opus':Price(input=5,output=25,cache_write=6.25,cache_read=.5)}

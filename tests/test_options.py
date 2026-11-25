@@ -1,6 +1,6 @@
-from server.config import Agent, Defaults, ServerConfig
-from server.options import build_options
-from server.config import DEFAULT_FILE_OUTPUT_PROMPT
+from server.agents.config import ClaudeAgent as Agent
+from server.config import Defaults, ServerConfig, DEFAULT_FILE_OUTPUT_PROMPT
+from server.agents.kinds.claude.options import build_options
 import pytest
 
 def test_options_and_custom_md(tmp_path):
@@ -58,20 +58,21 @@ def test_genui_prompt(tmp_path):
     assert opts.system_prompt['append']=='Hi'
 
 def test_uploads_go_to_agent_cwd(tmp_path):
-    import asyncio
+    import asyncio, io
     from types import SimpleNamespace
-    from server.uploads import UploadService
-    index=SimpleNamespace(sessions={'s':{'id':'s','agent_id':'a'}},uploads={},save=lambda:None)
-    manager=SimpleNamespace(session_agent=lambda s:SimpleNamespace(cwd=str(tmp_path)))
-    service=UploadService(SimpleNamespace(uploads=tmp_path/'data'),index,manager)
+    from server.paths import DataDir
+    from server.agents.store import AgentStore
+    paths=DataDir(tmp_path/'data'); paths.prepare()
+    store=AgentStore(paths)
+    s=store.create_session('a','claude')
+    agent=SimpleNamespace(cwd=str(tmp_path))
     class F:
         filename='a b.png'
-        import io
         file=io.BytesIO(b'x')
-    record=asyncio.run(service.save('s',F()))
+    record=asyncio.run(store.save_upload(s['id'],F(),agent=agent))
     assert record['path'].startswith(str(tmp_path/'uploads'))
-    service.remove_session('s')
-    assert not index.uploads and not list((tmp_path/'uploads').iterdir())
+    store.remove_uploads(s['id'])
+    assert not store.uploads and not list((tmp_path/'uploads').iterdir())
 
 def test_effective_options_and_session_overrides(tmp_path):
     agent=Agent(id='a',name='A',cwd=str(tmp_path),model='opus',effort='low',permission_mode='plan',
@@ -103,7 +104,7 @@ def test_api_env_tools_and_memory(tmp_path):
     assert build_options(agent,{},Defaults(),cfg,None).tools==['Read']
 
 def test_btw_options_strip_tools(tmp_path):
-    from server.btw import btw_options
+    from server.agents.kinds.claude.btw import btw_options
     agent=Agent(id='a',name='A',cwd=str(tmp_path),mcp_servers={'x':{'command':'x'}})
     opts=btw_options(agent,{},'old',Defaults(genui=False),ServerConfig(password_hash='***'))
     assert opts.tools==[] and opts.max_turns==1 and opts.mcp_servers=={} and opts.can_use_tool is None
@@ -113,7 +114,7 @@ def test_btw_options_strip_tools(tmp_path):
     assert btw_options(agent,{},'old',Defaults(genui=False),ServerConfig(password_hash='***'),model='haiku').model=='haiku'
 
 def test_btw_prompt_history():
-    from server.btw import prompt
+    from server.agents.kinds.claude.btw import prompt
     assert prompt('hi')=='hi'
     p=prompt('next',[{'q':'first','a':'ans'}])
     assert p.index('first')<p.index('ans')<p.index('next')

@@ -1,7 +1,7 @@
 # Built-in MCP
 
 An in-process MCP server (`claude_agent_sdk.create_sdk_mcp_server`) named **`next`** that the Agents module injects
-into Claude sessions. Tools appear to the model as `mcp__next__<tool>`. More Agents get the built-in tools over HTTP (see below). Code: `server/builtin/`.
+into Claude sessions. Tools appear to the model as `mcp__next__<tool>`. Adapter agents (`antigravity`, `acp`, `acp_stdio`, `codex`) get the built-in tools over HTTP (see below). Code: `server/builtin/`.
 
 ## Config
 Global, in `agents.toml`:
@@ -14,7 +14,7 @@ channels = true
 wake = true
 wake_guide = ""      # system prompt guidance for sessions with the wake tools; "" = DEFAULT_WAKE_GUIDE
 wake_header = ""     # header prepended to a woken session's prompt; "" = DEFAULT_WAKE_HEADER
-mcp_url = ""         # base URL More Agents use for /mcp/next; "" = loopback on <server.port> ([::1] when server.host is IPv6)
+mcp_url = ""         # base URL adapter agents use for /mcp/next; "" = loopback on <server.port> ([::1] when server.host is IPv6)
 ```
 `GET /api/config` returns `builtin_mcp` with `wake_guide`/`wake_header`/`mcp_url` always present (`""` = built-in) plus
 `default_wake_guide` and `default_wake_header`. Header placeholders: `{title} {task_id} {run} {max_runs}` (`"/N"` or
@@ -22,8 +22,8 @@ mcp_url = ""         # base URL More Agents use for /mcp/next; "" = loopback on 
 Per agent (`[[agents]]` and `[temp_agent]`), new `AgentSettings` fields:
 - `builtin_mcp: {enabled?, history?, collab?, channels?, wake?}`: each key that is present overrides the global value;
   absent keys follow the global value. Default `{}`.
-- `reachable: bool = false`: whether other agents may message this agent (`agent_message`). More Agents agents have the
-  same field in `more_agents.toml`. ACP (`acp` / `acp_stdio`) agents also have the same per-agent `builtin_mcp` overrides
+- `reachable: bool = false`: whether other agents may message this agent (`agent_message`). All agent kinds in
+  `agents.toml` share this field. ACP (`antigravity` / `acp` / `acp_stdio`) agents also have the same per-agent `builtin_mcp` overrides
   (`enabled, history, collab, channels, wake`) and custom `mcp_servers`; Codex keeps `builtin_tools` (collab only).
 
 Effective categories for a session = master && category, after the agent override. If none are on, no server is
@@ -60,7 +60,7 @@ filtering. Reading a session of another agent is an error. For the temporary age
 ### collab (agents message each other)
 | Tool | Input | Result |
 |---|---|---|
-| `agents_list` | `{}` | `[{module, agent_id, name, description, kind, needs_cwd, models?}]`: agents with `reachable = true` (Claude and More Agents), never the caller's own agent |
+| `agents_list` | `{}` | `[{module, agent_id, name, description, kind, needs_cwd, models?}]`: agents with `reachable = true` (all kinds), never the caller's own agent |
 | `agent_message` | `{module, agent_id, text, session_id?, title?, wait?: false, model?, effort?, cwd?}` | `Session` plus `delivered`, and `result` when `wait` |
 | `agent_status` | `{module, session_id}` | `Session` plus `last_text` (up to 4000 chars) |
 | `agent_stop` | `{module, session_id}` | `Session`; only sessions the caller started |
@@ -77,12 +77,12 @@ text the target sees starts with `[system] Message from agent <name> (module, ag
 To reply, call agent_message with ...`, plus a line saying the previous turn was interrupted when it was.
 
 `wait` is refused when the target is, directly or through others, waiting on the caller (an in-memory wait graph), so
-two agents never block on each other. Replies without `wait` are always allowed. `cwd` is required for a new More Agents
-session and rejected for Claude agents. Every session with the collab category gets these tools, including sessions
+two agents never block on each other. Replies without `wait` are always allowed. `cwd` is optional for adapter agents
+(defaults to the agent's configured `cwd`) and rejected for Claude agents. Every session with the collab category gets these tools, including sessions
 started by another agent.
 
-### HTTP endpoint for More Agents
-`POST /mcp/next` is a stateless streamable HTTP MCP server. ACP (`acp`, `acp_stdio`) sessions get all effective
+### HTTP endpoint for adapter agents
+`POST /mcp/next` is a stateless streamable HTTP MCP server. ACP (`antigravity`, `acp`, `acp_stdio`) sessions get all effective
 categories (`history`, `collab`, `channels`, `wake`) using the same global `[builtin_mcp]` + per-agent `builtin_mcp`
 overrides as Claude agents; when `wake` is on, `wake_guide` is injected via `core.prompts` on the first turn (or when
 changed). Codex sessions get the `collab` tools when `[builtin_mcp] enabled` and `collab` are on and the agent has

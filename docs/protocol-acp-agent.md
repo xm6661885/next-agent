@@ -1,13 +1,13 @@
 # Connecting a remote ACP agent
 
 This is the integration guide for agent authors. next-agent is the ACP **client**; your agent is the ACP **server**.
-`protocol-more-agents.md` covers the UI/REST/WS side of the module. This document covers what a remote agent must
-implement, how next-agent behaves toward it, and how to register it. Source of truth: `server/more_agents/kinds/acp/`
-(`client.py` transport, `adapter.py` lifecycle, `items.py` update mapping, `encode.py` prompt building).
+`protocol.md` covers the UI/REST/WS side of the Agents module. This document covers what a remote or local ACP agent must
+implement, how next-agent behaves toward it, and how to register it. Source of truth: `server/agents/kinds/acp/`
+(`client.py` transport, `adapter.py` lifecycle, `items.py` update mapping, `encode.py` prompt building) and `server/agents/kinds/antigravity/` (`kind.py`).
 
 ## 1. Registering an agent
 
-An ACP agent is one `[[agents]]` entry in `data/config/more_agents.toml` with `kind = "acp"`.
+An ACP agent is one `[[agents]]` entry in `data/config/agents.toml` with `kind = "acp"`, `kind = "acp_stdio"`, or `kind = "antigravity"`.
 
 | Field | Default | Notes |
 |---|---|---|
@@ -19,7 +19,7 @@ An ACP agent is one `[[agents]]` entry in `data/config/more_agents.toml` with `k
 | `config_defaults` | `{}` | `{config_id: value}` applied with `session/set_config_option` after each new remote session (not after a successful load). ACP error responses log a warn notice instead of failing connect. |
 | `mode_default` | `''` | Default mode ID applied with `session/set_mode` after each new remote session when non-empty and different from `currentModeId`. |
 | `id` | derived from name | `^[a-z0-9-]{1,40}$`. Immutable. |
-| `avatar`, `description`, `group`, `order` | see protocol-more-agents.md | UI only. |
+| `avatar`, `description`, `group`, `order` | see protocol.md | UI only. |
 | `reachable` | `false` | When true, other agents can message it through the built-in collab tools (`agent_message` needs an explicit `cwd` for a new session). |
 | `builtin_mcp` | `{}` | Per-agent overrides (`enabled, history, collab, channels, wake`) for built-in tools over HTTP MCP (needs `mcpCapabilities.http`). |
 | `mcp_servers` | `{}` | Custom MCP servers (`{name: {command, args?, env?}}` or `{name: {type:"http"|"sse", url, headers?}}`) sent in `session/new` and `session/load` `mcpServers`. |
@@ -43,15 +43,15 @@ REST (cookie auth: `POST /api/login {password}` sets cookie `na_auth`):
 
 ```bash
 curl -c jar -X POST http://HOST/api/login -H 'content-type: application/json' -d '{"password":"..."}'
-curl -b jar -X POST http://HOST/api/more-agents/agents -H 'content-type: application/json' \
+curl -b jar -X POST http://HOST/api/agents -H 'content-type: application/json' \
   -d '{"kind":"acp","name":"My Agent","host":"10.0.0.5","port":7700,"token":"s3cret","cwd":"/srv/work"}'
-curl -b jar -X POST http://HOST/api/more-agents/agents/my-agent/test
+curl -b jar -X POST http://HOST/api/agents/my-agent/test
 # -> {"ok":true,"info":{...agentInfo},"config_options":[...]}  or {"ok":false,"error":"..."}
 ```
 
 Errors: 422 invalid body or unknown group, 409 duplicate id, 400 on changing `id`/`kind`, 404 unknown agent.
 PATCH with `token` omitted or null keeps the stored token; an empty string clears it. Other endpoints (sessions,
-uploads, WebSocket) are in `protocol-more-agents.md`.
+uploads, WebSocket) are in `protocol.md`.
 
 `POST /agents/{aid}/test` has a 10 second limit. It connects, runs `initialize`, then `session/new` with the agent's
 `cwd`, and closes. Each test therefore creates one throwaway remote session that is never prompted.
@@ -358,7 +358,7 @@ asyncio.run(main())
 5. `session/prompt` is always answered with a valid `stopReason`, including after `session/cancel`.
 6. `session/update` payloads are well formed, with `toolCallId` on every tool update and `content` on every message chunk.
 7. Permission requests have string option fields and the agent treats `cancelled` as a denial.
-8. `POST /api/more-agents/agents/{id}/test` returns `ok:true`, then a real session shows `idle` and completes a turn.
+8. `POST /api/agents/{id}/test` returns `ok:true`, then a real session shows `idle` and completes a turn.
 
 Related tests: `tests/test_more_agents_acp.py` contains a complete fake ACP peer (`Peer`) that exercises every path above.
 Run only that file after changing the ACP adapter.

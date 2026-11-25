@@ -10,9 +10,9 @@ PROMPT='Check the CI of PR 12 in /repo and report the result to the user through
 
 class Bridge:
     def __init__(self): self.calls, self.stops, self.waits = [], [], {}
-    def start_claude(self, aid, prompt, **kw):
+    def start_agent(self, aid, prompt, **kw):
         sid=f's{len(self.calls)+1}'; self.calls.append((aid, prompt, kw)); return sid
-    async def wait_claude(self, sid):
+    async def wait_agent(self, sid):
         self.waits[sid]=asyncio.get_running_loop().create_future(); return await self.waits[sid]
     async def stop(self, module, sid): self.stops.append((module, sid)); self.waits[sid].set_result({'is_error': True})
 
@@ -20,7 +20,11 @@ class Bridge:
 @pytest.fixture
 def wake(auto):
     settings={}
-    auto.core.modules['agents']=SimpleNamespace(agents=lambda:[SimpleNamespace(id='claude')], settings=lambda:settings)
+    auto.core.modules['agents']=SimpleNamespace(
+        all_agents=lambda:[SimpleNamespace(id='claude', kind='claude', cwd='/')],
+        agent=lambda aid: SimpleNamespace(id=aid, kind='claude', cwd='/'),
+        settings=lambda:settings,
+    )
     auto.core.bridge=Bridge(); auto.settings=settings
     auto.manager.loop=auto.client.portal.call(get_loop)
     return auto
@@ -46,7 +50,7 @@ def create(auto, **fields):
 def test_wake_create_validation_and_view(wake):
     task=create(wake)
     assert task['action']=='wake' and task['script']=='' and task['name']=='wake-check-ci' and task['run_count']==0
-    assert task['wake']=={'agent_id':'claude','prompt':PROMPT,'source_session_id':'src','max_runs':2,'until':None}
+    assert task['wake']=={'agent_id':'claude','prompt':PROMPT,'source_session_id':'src','max_runs':2,'until':None,'cwd':None}
     assert create(wake)['name']=='wake-check-ci-2'
     bad=lambda **w: wake.client.post(BASE+'/tasks',json={'action':'wake','wake':{'agent_id':'claude','prompt':PROMPT,**w}}).status_code
     assert bad(agent_id='nobody')==422 and bad(prompt='  ')==422
@@ -61,7 +65,7 @@ def test_wake_fires_records_session_and_disables_at_max_runs(wake):
     assert wake.client.post(f'{BASE}/tasks/{tid}/run').status_code==200
     aid,prompt,kw=bridge.calls[0]
     assert aid=='claude' and prompt==f'#{tid} Check CI run 1/2 from src {{unknown}}\n\n'+PROMPT
-    assert kw==dict(title='Check CI',origin='wake',parent='src')
+    assert kw==dict(title='Check CI',origin='wake',parent={'module':'agents','session_id':'src'},cwd=None)
     run=wake.db.list_runs(tid)[0]
     assert run['session_id']=='s1' and run['log_path'] is None and run['finished_at'] is None
     assert wake.client.get(f'{BASE}/tasks/{tid}').json()['running'] is True

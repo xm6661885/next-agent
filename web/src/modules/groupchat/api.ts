@@ -4,7 +4,7 @@ import { request } from '../../lib/api'
 import type { Route } from '../../lib/router'
 
 export type Mode = 'mention' | 'sequential' | 'parallel' | 'free'
-export type MemberKind = 'agent' | 'more_agent' | 'assistant'
+export type MemberKind = 'agent' | 'assistant'
 export interface Field { key: string; label: string; kind: string; placeholder?: string }
 export interface Platform { type: string; label: string; fields: Field[] }
 export interface Cand { id: string; name: string; description: string; avatar: string; avatar_url?: string }
@@ -65,13 +65,12 @@ export const MODES: { value: Mode; label: string; hint: string }[] = [
   { value: 'free', label: 'Free', hint: 'Members discuss in rounds until everyone passes or the round limit.' },
 ]
 export const modeLabel = (m: string) => MODES.find((x) => x.value === m)?.label || m
-export const KIND_LABEL: Record<MemberKind, string> = { agent: 'Agent', more_agent: 'More Agent', assistant: 'Assistant' }
+export const KIND_LABEL: Record<MemberKind, string> = { agent: 'Agent', assistant: 'Assistant' }
 export const memberName = (m: Member | undefined, fallback = 'Member') => m ? m.display_name || m.name || m.ref : fallback
 
 /** The backing session of a member, in its own module. */
 export function sessionRoute(m: Member, sid: string): Route {
   if (m.kind === 'agent') return { name: 'chat', agentId: m.ref, sessionId: sid }
-  if (m.kind === 'more_agent') return { name: 'more-agent-chat', agentId: m.ref, sessionId: sid }
   return { name: 'llm-chat', assistantId: m.ref, sessionId: sid }
 }
 

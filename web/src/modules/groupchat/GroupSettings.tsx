@@ -12,7 +12,7 @@ import { MemberAvatar } from './ui'
 type Draft = Pick<Group, 'name' | 'enabled' | 'mode' | 'host' | 'prompt' | 'max_hops' | 'max_rounds' | 'platform' | 'chat_id'> & { allow: string; members: Member[] }
 
 const BLANK: Draft = { name: '', enabled: true, mode: 'mention', host: '', prompt: '', max_hops: 0, max_rounds: 0, platform: '', chat_id: '', allow: '', members: [] }
-const KINDS: [MemberKind, string][] = [['agent', 'Agents'], ['more_agent', 'More Agents'], ['assistant', 'Assistants']]
+const KINDS: [MemberKind, string][] = [['agent', 'Agents'], ['assistant', 'Assistants']]
 const SECRET = new Set(['secret', 'password'])
 const val = (e: Event) => (e.target as HTMLInputElement).value
 const num = (e: Event) => Math.max(0, parseInt(val(e), 10) || 0)

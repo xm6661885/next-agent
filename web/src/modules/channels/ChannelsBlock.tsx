@@ -22,7 +22,7 @@ export function SessionPicker({ open, kind, targetId, current, onPick, onClose }
     try {
       const r = await channelsApi.sessions(kind, targetId, offset, PAGE)
       setItems((l) => offset ? [...l, ...r] : r)
-      setMore((kind === 'agent' || kind === 'more_agent') && r.length >= PAGE)
+      setMore(kind === 'agent' && r.length >= PAGE)
     } catch (e) { toastError(e) } finally { setBusy(false) }
   }
   useEffect(() => { if (open && targetId) { setItems([]); setMore(true); loadMore(0) } }, [open, kind, targetId])

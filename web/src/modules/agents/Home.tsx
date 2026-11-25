@@ -1,29 +1,24 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../../lib/api'
 import {
-  agents, agentsVersion, agentLive, liveSessions, moduleSessions,
-  moreAgentsVersion, sessionsVersion, meta, toast, toastError,
+  agents, agentsVersion, agentLive, liveSessions,
+  sessionsVersion, meta, toast, toastError,
 } from '../../lib/store'
 import { TEMP_AGENT, navigate } from '../../lib/router'
 import { sessionCache } from './AgentPage'
 import { Avatar, Crab, Spark } from '../../components/crab'
 import {
-  IconArrowUp, IconChat, IconCode, IconEdit, IconFolder, IconGlobe,
+  IconArrowUp, IconBolt, IconChat, IconCode, IconEdit, IconFolder, IconGlobe,
   IconGrip, IconMoon, IconPlus, IconSort, IconTag, IconTerminal, IconTrash,
 } from '../../components/icons'
 import { DirPicker } from '../../components/DirPicker'
 import { Segmented, Sheet, TopBar, confirmDialog, promptDialog, useScrolled } from '../../components/ui'
-import { MoreAgentCard, moreAgentKindLabel } from '../more-agents/Home'
-import { MoreAgentAvatar } from '../more-agents/chat/Chat'
-import { moreAgentsApi, type AgentKind, type AgentKindInfo, type MoreAgent } from '../more-agents/api'
 import { RunningList, running, useRunningFeed } from './Running'
 import { haptic, relTime, shortPath } from '../../lib/util'
-import type { Agent, Session } from '../../lib/types'
+import type { Agent, AgentKind, AgentKindInfo, Session } from '../../lib/types'
 
-// Which group Home opens on (per device). Absent = All.
 const START_KEY = 'home-start'
 const START_LAST = '\u0000last', START_UNGROUPED = '\u0000ungrouped'
-// The filter picked in this page load, so coming back from an agent keeps it instead of re-applying START_KEY.
 let sessionFilter: string | null | undefined
 function initialFilter(): string | null {
   if (sessionFilter !== undefined) return sessionFilter
@@ -32,16 +27,23 @@ function initialFilter(): string | null {
   return start === START_LAST ? localStorage.getItem('home-group') : start === START_UNGROUPED ? '' : start
 }
 
-// Groups survive remounts (and reloads) so Home's first frame already has its sections; otherwise
-// going back flashes the flat ungrouped grid until /api/groups answers.
 let groupsCache: string[] = (() => { try { return JSON.parse(localStorage.getItem('home-groups') || '[]') } catch { return [] } })()
-let moreAgentsCache: MoreAgent[] | null = null
 
-const DEFAULT_MORE_KINDS: AgentKindInfo[] = [
-  { kind: 'acp', name: 'ACP (HTTP)', description: 'Remote ACP endpoint over TCP' },
-  { kind: 'acp_stdio', name: 'ACP (stdio)', description: 'Local ACP agent over stdio subprocess' },
+const DEFAULT_KINDS: AgentKindInfo[] = [
+  { kind: 'claude', name: 'Claude', description: 'Claude Code CLI with its own folder, model and memory' },
+  { kind: 'antigravity', name: 'Antigravity', description: 'Antigravity CLI (agy) over ACP stdio' },
   { kind: 'codex', name: 'Codex', description: 'Native Codex app-server' },
+  { kind: 'acp', name: 'ACP (TCP)', description: 'Remote ACP endpoint over TCP' },
+  { kind: 'acp_stdio', name: 'ACP (stdio)', description: 'Local ACP agent over stdio subprocess' },
 ]
+
+export function kindLabel(kind?: AgentKind): string {
+  if (kind === 'antigravity') return 'Antigravity'
+  if (kind === 'codex') return 'Codex'
+  if (kind === 'acp') return 'ACP (TCP)'
+  if (kind === 'acp_stdio') return 'ACP (stdio)'
+  return 'Claude'
+}
 
 const painted = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))
 
@@ -53,37 +55,22 @@ function greeting() {
   return 'Good evening'
 }
 
-/** Agents list or the running sessions across all agent types; remembered per device. */
 const VIEW_KEY = 'agents-kind'
 type View = 'agents' | 'running'
-
-type UnifiedAgent =
-  | { source: 'claude'; key: string; agent: Agent }
-  | { source: 'more'; key: string; agent: MoreAgent }
-
-function combineAgents(claudeList: Agent[], moreList: MoreAgent[]): UnifiedAgent[] {
-  const all: UnifiedAgent[] = [
-    ...claudeList.map((agent) => ({ source: 'claude' as const, key: `claude:${agent.id}`, agent })),
-    ...moreList.map((agent) => ({ source: 'more' as const, key: `more:${agent.id}`, agent })),
-  ]
-  all.sort((a, b) => (a.agent.order - b.agent.order) || a.agent.created_at.localeCompare(b.agent.created_at))
-  return all
-}
 
 export function Home() {
   const [view, setViewState] = useState<View>(() => localStorage.getItem(VIEW_KEY) === 'running' ? 'running' : 'agents')
   const setView = (v: View) => { haptic(); localStorage.setItem(VIEW_KEY, v); setViewState(v) }
   const { scrolled, onScroll, ref: scrollRef } = useScrolled()
-  const [moreList, setMoreList] = useState<MoreAgent[] | null>(moreAgentsCache)
-  const [loading, setLoading] = useState(agents.value === null && moreAgentsCache === null)
+  const [loading, setLoading] = useState(agents.value === null)
   const [sorting, setSorting] = useState(false)
-  const [order, setOrder] = useState<UnifiedAgent[]>([])
+  const [order, setOrder] = useState<Agent[]>([])
   const [saving, setSaving] = useState(false)
   const [groups, setGroups] = useState<string[]>(groupsCache)
   const [filter, setFilter] = useState<string | null>(initialFilter)
   const [managing, setManaging] = useState(false)
   const [adding, setAdding] = useState(false)
-  const [moreKinds, setMoreKinds] = useState<AgentKindInfo[]>(DEFAULT_MORE_KINDS)
+  const [kinds, setKinds] = useState<AgentKindInfo[]>(DEFAULT_KINDS)
   useRunningFeed()
   const runningCount = running.value?.length ?? 0
 
@@ -93,61 +80,36 @@ export function Home() {
   }, [agentsVersion.value])
 
   useEffect(() => {
-    moreAgentsApi.agents().then((a) => { moreAgentsCache = a; setMoreList(a) }).catch(toastError).finally(() => setLoading(false))
-  }, [moreAgentsVersion.value])
-
-  useEffect(() => {
-    moreAgentsApi.kinds().then((k) => { if (k.length) setMoreKinds(k) }).catch(() => {})
+    api.kinds().then((k) => { if (k.length) setKinds(k) }).catch(() => {})
   }, [])
 
-  // Re-read the live maps so cards update as sessions change state.
   void liveSessions.value
-  void moduleSessions.value
 
-  const claudeList = agents.value || []
-  const list = combineAgents(claudeList, moreList || [])
+  const list = agents.value || []
   const pick = (g: string | null) => {
     setFilter(g)
     sessionFilter = g
     if (g === null) localStorage.removeItem('home-group'); else localStorage.setItem('home-group', g)
   }
-  // A stale filter (group deleted elsewhere) falls back to All.
   const active = filter !== null && (filter === '' || groups.includes(filter)) ? filter : null
-  const ungrouped = list.filter((u) => !u.agent.group || !groups.includes(u.agent.group))
-  // All: one section per group in order, ungrouped last. A single filter: one flat grid.
-  const sections: { title: string; items: UnifiedAgent[] }[] = active === null
+  const ungrouped = list.filter((a) => !a.group || !groups.includes(a.group))
+  const sections: { title: string; items: Agent[] }[] = active === null
     ? (groups.length
-      ? [...groups.map((g) => ({ title: g, items: list.filter((u) => u.agent.group === g) })), { title: 'Ungrouped', items: ungrouped }].filter((x) => x.items.length)
+      ? [...groups.map((g) => ({ title: g, items: list.filter((a) => a.group === g) })), { title: 'Ungrouped', items: ungrouped }].filter((x) => x.items.length)
       : [{ title: '', items: list }])
-    : [{ title: '', items: active === '' ? ungrouped : list.filter((u) => u.agent.group === active) }]
+    : [{ title: '', items: active === '' ? ungrouped : list.filter((a) => a.group === active) }]
 
-  // Sorting works on what the current filter shows; the new order is written back into the same
-  // slots of the full list, so agents outside the filter keep their places.
   const shown = sections.flatMap((x) => x.items)
   const startSort = () => { setOrder(active === null ? list : shown); setSorting(true) }
   const finishSort = async () => {
-    const picked = new Set(order.map((u) => u.key))
+    const picked = new Set(order.map((a) => a.id))
     let k = 0
-    const full = list.map((u) => picked.has(u.key) ? order[k++] : u)
-    if (full.map((u) => u.key).join() === list.map((u) => u.key).join()) { setSorting(false); return }
-    const claudeOrders: Record<string, number> = {}
-    const moreOrders: Record<string, number> = {}
-    full.forEach((u, idx) => {
-      if (u.source === 'claude') claudeOrders[u.agent.id] = idx
-      else moreOrders[u.agent.id] = idx
-    })
+    const full = list.map((a) => picked.has(a.id) ? order[k++] : a)
+    if (full.map((a) => a.id).join() === list.map((a) => a.id).join()) { setSorting(false); return }
     setSaving(true)
     try {
-      const reqs: Promise<unknown>[] = []
-      if (Object.keys(claudeOrders).length) reqs.push(api.reorderAgents(claudeOrders))
-      if (Object.keys(moreOrders).length) reqs.push(moreAgentsApi.reorder(moreOrders))
-      await Promise.all(reqs)
-      agents.value = full.filter((u): u is Extract<UnifiedAgent, { source: 'claude' }> => u.source === 'claude')
-        .map((u) => ({ ...u.agent, order: claudeOrders[u.agent.id] }))
-      const nextMore = full.filter((u): u is Extract<UnifiedAgent, { source: 'more' }> => u.source === 'more')
-        .map((u) => ({ ...u.agent, order: moreOrders[u.agent.id] }))
-      moreAgentsCache = nextMore
-      setMoreList(nextMore)
+      await api.reorderAgents(full.map((a) => a.id))
+      agents.value = full.map((a, idx) => ({ ...a, order: idx }))
       setSorting(false)
     } catch (e) { toastError(e) } finally { setSaving(false) }
   }
@@ -189,7 +151,7 @@ export function Home() {
             <div class="empty rise">
               <div class="empty-crab crab-wave"><Crab /></div>
               <h3 class="serif">No agents yet</h3>
-              <p>Create a Claude agent, connect an ACP endpoint, or run Codex locally.</p>
+              <p>Create a Claude, Antigravity, Codex, or ACP agent.</p>
               <button class="btn primary" style={{ marginTop: '10px' }} onClick={() => setAdding(true)}>
                 <IconPlus width={18} height={18} /> New agent
               </button>
@@ -198,7 +160,7 @@ export function Home() {
 
           {!sorting && !loading && groups.length > 0 && (
             <div class="group-filter rise" role="tablist" aria-label="Filter by group" style={{ '--i': 1 }}>
-              {[[null, 'All', list.length] as const, ...groups.map((g) => [g, g, list.filter((u) => u.agent.group === g).length] as const),
+              {[[null, 'All', list.length] as const, ...groups.map((g) => [g, g, list.filter((a) => a.group === g).length] as const),
                 ...(ungrouped.length ? [['', 'Ungrouped', ungrouped.length] as const] : [])].map(([key, label, n]) => (
                 <button key={label} role="tab" aria-selected={active === key} class={`chip ${active === key ? 'pink' : ''}`}
                   onClick={() => { haptic(); pick(key) }}>
@@ -213,9 +175,7 @@ export function Home() {
               {sec.title && <div class="group-title">{sec.title}</div>}
               {sec.items.length ? (
                 <div class="agent-grid">
-                  {sec.items.map((u, i) => u.source === 'claude'
-                    ? <AgentCard key={u.key} agent={u.agent} index={i} groups={groups} />
-                    : <MoreAgentCard key={u.key} agent={u.agent} index={i} groups={groups} />)}
+                  {sec.items.map((agent, i) => <AgentCard key={agent.id} agent={agent} index={i} groups={groups} />)}
                 </div>
               ) : !loading && list.length > 0 && <p class="fhint" style={{ margin: '14px 4px' }}>No agents in this group yet. Long press an agent card or open its settings to add it.</p>}
             </section>
@@ -226,32 +186,27 @@ export function Home() {
         </div>
       </div>
       <GroupManager open={managing} onClose={() => setManaging(false)} groups={groups}
-        counts={Object.fromEntries(groups.map((g) => [g, list.filter((u) => u.agent.group === g).length]))}
-        onSaved={(g) => { setGroups(g); groupsCache = g; localStorage.setItem('home-groups', JSON.stringify(g)); agentsVersion.value++; moreAgentsVersion.value++ }} />
-      <NewAgentSheet open={adding} onClose={() => setAdding(false)} moreKinds={moreKinds} />
+        counts={Object.fromEntries(groups.map((g) => [g, list.filter((a) => a.group === g).length]))}
+        onSaved={(g) => { setGroups(g); groupsCache = g; localStorage.setItem('home-groups', JSON.stringify(g)); agentsVersion.value++ }} />
+      <NewAgentSheet open={adding} onClose={() => setAdding(false)} kinds={kinds} />
     </div>
   )
 }
 
 function kindIcon(kind: AgentKind) {
+  if (kind === 'claude') return <Crab />
+  if (kind === 'antigravity') return <IconBolt width={28} height={28} />
   if (kind === 'acp_stdio') return <IconTerminal width={28} height={28} />
   if (kind === 'codex') return <IconCode width={28} height={28} />
   return <IconGlobe width={28} height={28} />
 }
 
-function NewAgentSheet({ open, onClose, moreKinds }: { open: boolean; onClose: () => void; moreKinds: AgentKindInfo[] }) {
+function NewAgentSheet({ open, onClose, kinds }: { open: boolean; onClose: () => void; kinds: AgentKindInfo[] }) {
   return (
     <Sheet open={open} onClose={onClose} title="New agent">
       <div class="agent-kind-grid">
-        <button class="agent-kind-card press" onClick={() => { onClose(); navigate({ name: 'new-agent' }) }}>
-          <div class="agent-kind-icon"><Crab /></div>
-          <div class="agent-kind-info">
-            <div class="agent-kind-name">Claude</div>
-            <div class="agent-kind-desc">Claude Code CLI with its own folder, model and memory</div>
-          </div>
-        </button>
-        {moreKinds.map((k) => (
-          <button key={k.kind} class="agent-kind-card press" onClick={() => { onClose(); navigate(`/more-agents/new?kind=${k.kind}`) }}>
+        {kinds.map((k) => (
+          <button key={k.kind} class="agent-kind-card press" onClick={() => { onClose(); navigate({ name: 'new-agent', kind: k.kind }) }}>
             <div class="agent-kind-icon">{kindIcon(k.kind)}</div>
             <div class="agent-kind-info">
               <div class="agent-kind-name">{k.name}</div>
@@ -264,8 +219,7 @@ function NewAgentSheet({ open, onClose, moreKinds }: { open: boolean; onClose: (
   )
 }
 
-/** Drag the handle (pointer or touch) or use the arrow keys on it to move an agent. */
-function SortList({ items, onChange }: { items: UnifiedAgent[]; onChange: (l: UnifiedAgent[]) => void }) {
+function SortList({ items, onChange }: { items: Agent[]; onChange: (l: Agent[]) => void }) {
   const rows = useRef<(HTMLDivElement | null)[]>([])
   const drag = useRef<{ from: number; to: number; startY: number; tops: number[]; h: number } | null>(null)
   const [, force] = useState(0)
@@ -277,7 +231,6 @@ function SortList({ items, onChange }: { items: UnifiedAgent[]; onChange: (l: Un
     l.splice(to, 0, x)
     onChange(l)
   }
-
   const onDown = (e: PointerEvent, i: number) => {
     if (e.button !== 0) return
     e.preventDefault()
@@ -285,8 +238,7 @@ function SortList({ items, onChange }: { items: UnifiedAgent[]; onChange: (l: Un
     const rects = rows.current.slice(0, items.length).map((el) => el!.getBoundingClientRect())
     const h = rects.length > 1 ? rects[1].top - rects[0].top : rects[0].height
     drag.current = { from: i, to: i, startY: e.clientY, tops: rects.map((r) => r.top), h }
-    haptic()
-    force((n) => n + 1)
+    haptic(); force((n) => n + 1)
   }
   const onMove = (e: PointerEvent) => {
     const d = drag.current
@@ -318,43 +270,38 @@ function SortList({ items, onChange }: { items: UnifiedAgent[]; onChange: (l: Un
   const onKey = (e: KeyboardEvent, i: number) => {
     const to = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : -1
     if (to < 0 || to >= items.length) return
-    e.preventDefault()
-    move(i, to)
+    e.preventDefault(); move(i, to)
     requestAnimationFrame(() => rows.current[to]?.querySelector<HTMLElement>('.sort-handle')?.focus())
   }
-
   const dragging = drag.current?.from
   return (
     <div class="sort-list" aria-label="Drag to reorder agents">
       <p class="fhint" style={{ margin: '0 4px 10px' }}>Drag the handle to change the order, then tap Done.</p>
-      {items.map((u, i) => {
-        const typeTag = u.source === 'claude' ? 'Claude' : moreAgentKindLabel(u.agent.kind)
-        const path = u.source === 'claude'
-          ? shortPath(u.agent.cwd)
-          : u.agent.capabilities?.local_cwd ? shortPath(u.agent.cwd) : u.agent.cwd
-        return (
-          <div key={u.key} ref={(el) => { rows.current[i] = el }} class={`sort-row ${dragging === i ? 'dragging' : ''}`}>
-            {u.source === 'claude' ? <Avatar agent={u.agent} size={40} /> : <MoreAgentAvatar a={u.agent} size={40} />}
-            <div class="sort-name">
-              <div class="n">{u.agent.name}</div>
-              <div class="p">{path}</div>
-            </div>
-            <span class="mtag">{typeTag}</span>
-            <button type="button" class="sort-handle" aria-label={`Move ${u.agent.name}. Use the up and down arrow keys.`}
-              onPointerDown={(e) => onDown(e, i)} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
-              onKeyDown={(e) => onKey(e, i)}>
-              <IconGrip />
-            </button>
+      {items.map((agent, i) => (
+        <div key={agent.id} ref={(el) => { rows.current[i] = el }} class={`sort-row ${dragging === i ? 'dragging' : ''}`}>
+          <Avatar agent={agent} size={40} />
+          <div class="sort-name">
+            <div class="n">{agent.name}</div>
+            <div class="p">{agent.capabilities?.local_cwd !== false ? shortPath(agent.cwd) : agent.cwd}</div>
           </div>
-        )
-      })}
+          <span class="mtag">{kindLabel(agent.kind)}</span>
+          <button type="button" class="sort-handle" aria-label={`Move ${agent.name}. Use the up and down arrow keys.`}
+            onPointerDown={(e) => onDown(e, i)} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+            onKeyDown={(e) => onKey(e, i)}>
+            <IconGrip />
+          </button>
+        </div>
+      ))}
     </div>
   )
 }
 
 function AgentCard({ agent, index, groups }: { agent: Agent; index: number; groups: string[] }) {
   const [moving, setMoving] = useState(false)
+  const [dirPicking, setDirPicking] = useState(false)
   const press = useRef<{ timer?: number; fired: boolean }>({ fired: false })
+  const creating = useRef(false)
+
   const startPress = () => {
     if (!groups.length) return
     press.current.fired = false
@@ -366,23 +313,21 @@ function AgentCard({ agent, index, groups }: { agent: Agent; index: number; grou
     if (g === (agent.group || '')) return
     try { await api.updateAgent(agent.id, { group: g }); agentsVersion.value++ } catch (e) { toastError(e) }
   }
+
   const live = agentLive(agent.id)
   const running = live.running || agent.status?.running || 0
   const pending = live.pending || agent.status?.pending || 0
   const isLive = live.live || agent.status?.live || 0
   const last = agent.status?.last_session
+  const isClaude = (agent.kind || 'claude') === 'claude'
   const model = agent.effective?.model || agent.model
-  const creating = useRef(false)
 
-  // Put the agent page under the chat so Back lands on its conversation list. It has to be painted
-  // before the chat is pushed: iOS swipe-back shows a snapshot of the previous entry, and an entry
-  // that never rendered has none, which makes the gesture stall and snap back.
-  const newChat = async (e: Event) => {
-    e.stopPropagation()
+  const newChat = async (e?: Event, cwd?: string) => {
+    e?.stopPropagation()
     if (creating.current) return
     creating.current = true
     try {
-      const [s, list] = await Promise.all([api.createSession(agent.id), api.sessions(agent.id).catch(() => null)])
+      const [s, list] = await Promise.all([api.createSession(agent.id, undefined, cwd), api.sessions(agent.id).catch(() => null)])
       if (list) sessionCache.set(agent.id, [s, ...list.filter((x) => x.id !== s.id)])
       navigate({ name: 'agent', agentId: agent.id }, { animate: false })
       await painted()
@@ -390,62 +335,99 @@ function AgentCard({ agent, index, groups }: { agent: Agent; index: number; grou
     } catch (err) { toastError(err) } finally { creating.current = false }
   }
 
+  const openFolder = async (e: Event) => {
+    e.stopPropagation()
+    if (agent.capabilities?.local_cwd) {
+      setDirPicking(true)
+    } else {
+      const cwd = await promptDialog({ title: 'Open folder', value: agent.cwd || '/', confirm: 'Start chat' })
+      if (cwd?.trim()) newChat(undefined, cwd.trim())
+    }
+  }
+
+  const openAgent = () => {
+    if (press.current.fired) { press.current.fired = false; return }
+    navigate({ name: 'agent', agentId: agent.id })
+  }
+
+  const detailLine = isClaude
+    ? shortPath(agent.cwd)
+    : agent.kind === 'acp'
+      ? agent.cwd
+      : agent.kind === 'codex'
+        ? `${shortPath(agent.cwd)} · ${agent.model || 'default'}`
+        : `${shortPath(agent.cwd)} · ${agent.command || 'agy'}`
+
   return (
     <div class="agent-card-wrap rise" style={{ '--i': index + 2 }}>
-    <button class="agent-card press"
-      onClick={() => { if (press.current.fired) { press.current.fired = false; return } navigate({ name: 'agent', agentId: agent.id }) }}
-      onContextMenu={(e) => { if (!groups.length) return; e.preventDefault(); setMoving(true) }}
-      onTouchStart={startPress} onTouchEnd={cancelPress} onTouchMove={cancelPress} onTouchCancel={cancelPress}>
-      <div class="agent-card-top">
-        <Avatar agent={agent} size={52} busy={running > 0} />
-        <div class="agent-card-name">
-          <div class="n">{agent.name}{live.unread > 0 && <span class="unread-dot" aria-label={`${live.unread} unread`} />}</div>
-          <div class="p">{shortPath(agent.cwd)}</div>
+      <div class="agent-card press" role="button" tabIndex={0}
+        onClick={openAgent}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAgent() } }}
+        onContextMenu={(e) => { if (!groups.length) return; e.preventDefault(); setMoving(true) }}
+        onTouchStart={startPress} onTouchEnd={cancelPress} onTouchMove={cancelPress} onTouchCancel={cancelPress}>
+        <div class="agent-card-top">
+          <Avatar agent={agent} size={52} busy={running > 0} />
+          <div class="agent-card-name">
+            <div class="n">{agent.name}{live.unread > 0 && <span class="unread-dot" aria-label={`${live.unread} unread`} />}</div>
+            <div class="p">{detailLine}</div>
+          </div>
+          <div class="agent-card-top-right">
+            <span class="mtag">{kindLabel(agent.kind)}</span>
+            {pending > 0 ? (
+              <span class="chip warn pending-chip">Needs you</span>
+            ) : running > 0 ? (
+              <span class="chip pink"><Spark size={13} /> Working</span>
+            ) : (
+              <span class={`dot ${isLive ? 'live' : ''}`} title={isLive ? 'Connected' : 'Sleeping'} />
+            )}
+          </div>
         </div>
-        <div class="agent-card-top-right">
-          <span class="mtag">Claude</span>
-          {pending > 0 ? (
-            <span class="chip warn pending-chip">Needs you</span>
-          ) : running > 0 ? (
-            <span class="chip pink"><Spark size={13} /> Working</span>
+        <div class="agent-card-last">
+          {last ? (
+            <>
+              <span class="lt">{last.title || 'Untitled'}</span>
+              <span class="lp">{last.preview || ' '}</span>
+            </>
           ) : (
-            <span class={`dot ${isLive ? 'live' : ''}`} title={isLive ? 'Connected' : 'Sleeping'} />
+            <span class="lp">{agent.description || 'No conversations yet.'}</span>
           )}
         </div>
-      </div>
-      <div class="agent-card-last">
-        {last ? (
-          <>
-            <span class="lt">{last.title || 'Untitled'}</span>
-            <span class="lp">{last.preview || ' '}</span>
-          </>
+        {isClaude ? (
+          <div class="agent-card-foot">
+            <span class="mtag">{model}</span>
+            {(agent.effective?.effort || agent.effort) && <span class="mtag">{agent.effective?.effort || agent.effort}</span>}
+            <span class="when">{last ? relTime(last.updated_at) : ''}</span>
+          </div>
         ) : (
-          <span class="lp">{agent.description || 'No conversations yet.'}</span>
+          <div class="agent-card-more-foot" onClick={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
+            <div class="agent-card-actions">
+              <button type="button" class="btn small" onClick={openFolder}><IconFolder width={16} height={16} /> Open folder</button>
+              <button type="button" class="btn small primary" onClick={(e) => newChat(e)}><IconPlus width={16} height={16} /> New chat</button>
+            </div>
+            {last && <span class="when">{relTime(last.updated_at)}</span>}
+          </div>
         )}
       </div>
-      <div class="agent-card-foot">
-        <span class="mtag">{model}</span>
-        {(agent.effective?.effort || agent.effort) && <span class="mtag">{agent.effective?.effort || agent.effort}</span>}
-        <span class="when">{last ? relTime(last.updated_at) : ''}</span>
-      </div>
-    </button>
-    <button class="agent-new press" aria-label={`New chat with ${agent.name}`} onClick={newChat}>
-      <IconPlus width={16} height={16} /><IconChat width={17} height={17} />
-    </button>
-    <Sheet open={moving} onClose={() => setMoving(false)} title={`Move ${agent.name} to`}>
-      <div class="menu">
-        {[...groups, ''].map((g) => (
-          <button key={g || '_none'} onClick={() => moveTo(g)} aria-pressed={(agent.group || '') === g}>
-            <IconTag /> {g || 'Ungrouped'}{(agent.group || '') === g && <span class="menu-check">Current</span>}
-          </button>
-        ))}
-      </div>
-    </Sheet>
+      {isClaude && (
+        <button class="agent-new press" aria-label={`New chat with ${agent.name}`} onClick={(e) => newChat(e)}>
+          <IconPlus width={16} height={16} /><IconChat width={17} height={17} />
+        </button>
+      )}
+      <DirPicker open={dirPicking} onClose={() => setDirPicking(false)}
+        onPick={(cwd) => { setDirPicking(false); newChat(undefined, cwd) }} confirm="Start chat" />
+      <Sheet open={moving} onClose={() => setMoving(false)} title={`Move ${agent.name} to`}>
+        <div class="menu">
+          {[...groups, ''].map((g) => (
+            <button key={g || '_none'} onClick={() => moveTo(g)} aria-pressed={(agent.group || '') === g}>
+              <IconTag /> {g || 'Ungrouped'}{(agent.group || '') === g && <span class="menu-check">Current</span>}
+            </button>
+          ))}
+        </div>
+      </Sheet>
     </div>
   )
 }
 
-/** Temporary chats as an agent card: header opens its sessions page, the card lists the 5 latest chats. */
 function TempSessions() {
   const [list, setList] = useState<Session[] | null>(null)
   const [agent, setAgent] = useState<Agent | null>(null)
@@ -489,7 +471,7 @@ function TempSessions() {
   })
   const running = rows.filter((s) => s.state === 'running' || s.state === 'interrupting').length
   const shown = rows.slice(0, 5)
-  const shownAgent = agent || { id: TEMP_AGENT, name: 'Claude Code', avatar: 'crab:gray', order: 0 } as Agent
+  const shownAgent = agent || { id: TEMP_AGENT, kind: 'claude', name: 'Claude Code', avatar: 'crab:gray', order: 0 } as Agent
   const model = agent?.effective?.model || meta.value?.defaults.model || ''
 
   return (
@@ -528,7 +510,6 @@ function TempSessions() {
 function TempRow({ s, onMore }: { s: Session; onMore: () => void }) {
   const press = useRef<{ timer?: number; fired: boolean }>({ fired: false })
   const busy = s.state === 'running' || s.state === 'interrupting'
-  // Long press (or right click) opens the menu; swallow the click that follows the long press.
   const startPress = () => {
     press.current.fired = false
     press.current.timer = window.setTimeout(() => { press.current.fired = true; haptic(); onMore() }, 550)
@@ -553,11 +534,9 @@ function TempRow({ s, onMore }: { s: Session; onMore: () => void }) {
   )
 }
 
-/** Create, rename, reorder and delete groups. Saved as one PUT so renames carry their agents along. */
 function GroupManager({ open, onClose, groups, counts, onSaved }: {
   open: boolean; onClose: () => void; groups: string[]; counts: Record<string, number>; onSaved: (g: string[]) => void
 }) {
-  // Each row remembers the name it started with, so a rename can be sent as old -> new.
   const [rows, setRows] = useState<{ from: string; name: string }[]>([])
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
@@ -616,7 +595,6 @@ function GroupManager({ open, onClose, groups, counts, onSaved }: {
   )
 }
 
-/** Per-device choice of the group Home opens on. Saved immediately, separate from the group list. */
 function StartPicker({ groups }: { groups: string[] }) {
   const [start, setStart] = useState(() => localStorage.getItem(START_KEY))
   const choose = (v: string | null) => {

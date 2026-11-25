@@ -1,8 +1,7 @@
 // Chat module REST client and types. Mirrors docs/protocol-chat.md.
 
-import { request } from '../../lib/api'
+import { request, uploadTo } from '../../lib/api'
 import type { Item } from '../../lib/types'
-import { uploadTo } from '../more-agents/api'
 
 export type Effort = 'off' | 'low' | 'medium' | 'high' | 'max'
 export const EFFORTS: Effort[] = ['off', 'low', 'medium', 'high', 'max']

@@ -31,11 +31,17 @@ class FakeClaudeSDKClient:
     async def rewind_files(self,uuid): self.rewound.append(uuid)
     def push(self,msg): self.messages.put_nowait(msg)
 
+@pytest.fixture(autouse=True)
+def fast_bcrypt(monkeypatch):
+    import bcrypt
+    orig = bcrypt.gensalt
+    monkeypatch.setattr(bcrypt, 'gensalt', lambda rounds=12, prefix=b'2b': orig(rounds=4, prefix=prefix))
+
 @pytest.fixture
 def app(tmp_path,monkeypatch):
-    import server.runtime
+    import server.agents.kinds.claude.runtime as claude_runtime
     FakeClaudeSDKClient.instances.clear()
-    monkeypatch.setattr(server.runtime,'ClaudeSDKClient',FakeClaudeSDKClient)
+    monkeypatch.setattr(claude_runtime,'ClaudeSDKClient',FakeClaudeSDKClient)
     return create_app(tmp_path)
 
 @pytest.fixture

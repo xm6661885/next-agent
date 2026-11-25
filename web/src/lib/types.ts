@@ -1,6 +1,7 @@
 // Mirrors docs/protocol.md. Keep in sync with the backend.
 
-export type SessionState = 'offline' | 'queued' | 'starting' | 'idle' | 'running' | 'interrupting'
+export type AgentKind = 'claude' | 'antigravity' | 'codex' | 'acp' | 'acp_stdio'
+export type SessionState = 'offline' | 'queued' | 'starting' | 'connecting' | 'idle' | 'running' | 'interrupting'
 
 export interface LastSession {
   id: string
@@ -16,12 +17,101 @@ export interface AgentStatus {
   last_session: LastSession | null
 }
 
+export interface AgentCapabilities {
+  images: boolean
+  steer: boolean
+  modes: boolean
+  local_cwd: boolean
+  keepalive?: boolean
+  edit?: boolean
+  rewind?: boolean
+  fork?: boolean
+  btw?: boolean
+  compact?: boolean
+  importable?: boolean
+  claude_md?: boolean
+  test?: boolean
+  options?: boolean
+  models_api?: boolean
+  artifacts?: boolean
+  genui?: boolean
+}
+
+export interface AgentKindInfo {
+  kind: AgentKind
+  name: string
+  description: string
+  capabilities?: AgentCapabilities
+}
+
+export interface ConfigOption {
+  id: string
+  name: string
+  category?: string
+  type: 'select' | 'boolean'
+  currentValue: string | boolean
+  options?: { value: string; name: string; description?: string; group?: string }[]
+}
+
+export interface AgentModes {
+  currentModeId: string
+  availableModes: { id: string; name: string; description?: string }[]
+}
+
+export interface AgentOptions {
+  config_options: ConfigOption[]
+  modes: AgentModes | null
+  updated_at: string | null
+}
+
+export interface CodexModel {
+  id: string
+  model: string
+  displayName: string
+  description: string
+  supportedReasoningEfforts: { reasoningEffort: string; description: string }[]
+  defaultReasoningEffort: string
+}
+
+export interface AcpPermission {
+  id: string
+  session_id: string
+  tool_call: Record<string, any>
+  options: { option_id: string; name: string; kind: string }[]
+  created_at: string
+}
+
+export interface AcpQuestion {
+  id: string
+  session_id: string
+  questions: {
+    id: string
+    header: string
+    question: string
+    options: { label: string; description?: string }[]
+    is_other: boolean
+    is_secret: boolean
+  }[]
+  created_at: string
+}
+
 export interface Agent {
   id: string
+  kind: AgentKind
   name: string
   avatar: string
   description: string
   cwd: string
+  group: string
+  reachable: boolean
+  timestamp: boolean
+  created_at: string
+  order: number
+  capabilities?: AgentCapabilities
+  status?: AgentStatus
+  info?: { name: string; title?: string; version?: string } | null
+  recent?: Session[]
+  /** Claude-specific fields */
   model: string
   fallback_model: string
   effort: string
@@ -40,7 +130,7 @@ export interface Agent {
   max_turns: number
   max_budget_usd: number
   env: Record<string, string>
-  mcp_servers: Record<string, unknown>
+  mcp_servers: Record<string, any>
   agents: Record<string, unknown>
   enable_file_checkpointing: boolean
   file_output: boolean
@@ -51,19 +141,24 @@ export interface Agent {
   idle_mode: IdleMode
   idle_timeout_min: number
   adaptive_keep: number
-  /** Home grouping: one of GET /api/groups, or '' for ungrouped. */
-  group: string
-  /** Groups whose fields this agent sets itself; the rest follow [defaults]. */
   override_groups: OverrideGroup[]
   extra_args: Record<string, string | null>
   builtin_mcp: Partial<BuiltinSwitches>
-  reachable: boolean
-  timestamp: boolean
-  created_at: string
-  order: number
-  status?: AgentStatus
-  /** Read-only: every overridable field resolved against the defaults. */
   effective?: Effective
+  /** Antigravity / ACP / Codex fields */
+  command?: string
+  args?: string[]
+  process_per_session?: boolean
+  sandbox?: boolean
+  dangerously_skip_permissions?: boolean
+  host?: string
+  port?: number
+  token?: string
+  config_defaults?: Record<string, string | boolean>
+  mode_default?: string
+  mode?: 'full-access' | 'auto' | 'read-only'
+  instructions?: string
+  builtin_tools?: boolean
 }
 
 /** Per-widget switch and prompt; prompt '' = built-in. Keys: ask, chart, mermaid, mindmap, svg, html. */
@@ -89,38 +184,41 @@ export interface Artifact {
 export interface Session {
   id: string
   agent_id: string
-  sdk_session_id: string | null
+  kind: AgentKind
+  sdk_session_id?: string | null
+  remote_id?: string | null
   title: string
   preview: string
   created_at: string
   updated_at: string
-  total_cost_usd: number
+  total_cost_usd?: number
   turns: number
-  fork_of: { session_id: string; at_uuid: string | null } | null
-  imported: boolean
-  /** Set on temporary sessions: the folder they run in. */
+  fork_of?: { session_id: string; at_uuid: string | null } | null
+  imported?: boolean
   cwd?: string
-  overrides: { model: string | null; effort: string | null; permission_mode: string | null }
-  context: { used: number; max: number; percent: number } | null
+  overrides?: { model: string | null; effort: string | null; permission_mode: string | null }
+  config_options?: ConfigOption[]
+  modes?: AgentModes | null
+  commands?: { name: string; description?: string }[]
+  usage?: { input: number; cached_input: number; output: number; reasoning: number }
+  context: { used: number; max: number; percent?: number; cost?: { amount: number; currency: string } } | null
   state: SessionState
   pending: number
-  /** A turn finished while no client had the chat open. */
   unread?: boolean
-  origin?: 'ui' | 'workflow' | 'schedule' | 'subagent' | 'external' | 'channel' | 'group'
+  origin?: 'ui' | 'workflow' | 'schedule' | 'subagent' | 'external' | 'channel' | 'group' | 'wake' | 'agent' | string
   parent?: Record<string, string> | null
 }
 
-/** One row of GET /api/running: a session that is working or waiting for the user, in any module. */
+/** One row of GET /api/running: a session that is working or waiting for the user. */
 export interface RunningRow {
-  module: 'agents' | 'more_agents'
+  module: 'agents'
+  kind?: AgentKind
   session_id: string
   agent_id: string
   agent_name: string
-  /** Agent avatar spec (`crab:<color>` or `file`). */
   avatar: string
   title: string
   state: SessionState
-  /** > 0: waiting for the user (permission or question). */
   pending: number
   unread: boolean
   updated_at: string
@@ -130,7 +228,6 @@ export interface RunningRow {
 
 export interface SearchHit {
   session: Session
-  /** Text around the first transcript match; empty for a title-only match. */
   snippet: string
 }
 
@@ -157,10 +254,11 @@ export interface UserItem extends ItemBase {
   kind: 'user'
   text: string
   attachments: Attachment[]
-  uuid: string | null
+  uuid?: string | null
   pending: boolean
-  /** Sent into a running turn and still waiting in the CLI queue (shown in the queue tray). */
   queued?: boolean
+  cancelled?: boolean
+  steered?: boolean
   client_id?: string
 }
 
@@ -168,15 +266,14 @@ export interface TextItem extends ItemBase {
   kind: 'text'
   text: string
   streaming: boolean
+  phase?: 'commentary' | 'final' | null
 }
 
 export interface ThinkingItem extends ItemBase {
   kind: 'thinking'
   text: string
   streaming: boolean
-  /** Live sessions only: server epoch ms when the block started streaming. */
   started_at?: number
-  /** Live sessions only: set when the block stops. */
   duration_ms?: number
 }
 
@@ -184,17 +281,20 @@ export interface ToolResult {
   content: string
   is_error: boolean
   images?: string[]
+  diffs?: { path: string; old_text?: string | null; new_text: string }[]
 }
 
 export interface ToolItem extends ItemBase {
   kind: 'tool'
   tool_use_id: string
   name: string
+  tool_kind?: string
+  status?: string
+  locations?: { path: string; line?: number }[]
   input: Record<string, any>
   input_partial?: string
   streaming: boolean
   result: ToolResult | null
-  /** Live sessions only: tool call to result, set with the result. */
   duration_ms?: number
 }
 
@@ -206,12 +306,13 @@ export interface NoticeItem extends ItemBase {
 
 export interface ResultItem extends ItemBase {
   kind: 'result'
-  subtype: string
-  is_error: boolean
+  subtype?: string
+  stop_reason?: string
+  is_error?: boolean
   duration_ms: number
-  num_turns: number
-  cost_usd: number
-  total_cost_usd: number
+  num_turns?: number
+  cost_usd?: number
+  total_cost_usd?: number
   usage?: Record<string, any>
   terminal_reason?: string | null
 }
@@ -261,7 +362,6 @@ export interface TaskInfo {
   cron?: string
   schedule?: string
   subagent_type?: string
-  /** Agent tool call that owns this task (a shell started by a subagent); null for the main thread. */
   parent_tool_use_id?: string | null
   recurring?: boolean
   started_at?: string
@@ -286,7 +386,6 @@ export interface Defaults {
   idle_mode: IdleMode
   idle_timeout_min: number
   adaptive_keep: number
-  /** Client switch: Artifacts panel and code cards. */
   artifacts: boolean
 }
 
@@ -332,14 +431,15 @@ export interface DirListing {
 }
 
 export interface Importable {
+  id?: string
   sdk_session_id: string
   summary: string
   first_prompt: string
   last_modified: string | number
   git_branch?: string | null
+  cwd?: string
 }
 
-/** One file of Claude Code memory. title/description/type come from frontmatter when present. */
 export interface MemoryFile {
   path: string
   name: string

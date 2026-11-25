@@ -48,14 +48,13 @@ def test_groups(logged,tmp_path):
     assert logged.patch('/api/agents/claude',json={'group':'Nope'}).status_code==422
     assert logged.patch('/api/agents/claude',json={'group':'Work'}).json()['group']=='Work'
     aid=logged.post('/api/agents',json={'name':'G','cwd':str(tmp_path),'group':'Home'}).json()['id']
-    more=logged.post('/api/more-agents/agents',json={'kind':'acp','name':'Remote','host':'127.0.0.1','port':9000,'group':'Work'}).json()
+    more=logged.post('/api/agents',json={'kind':'acp','name':'Remote','host':'127.0.0.1','port':9000,'group':'Work'}).json()
     assert more['group']=='Work'
     logged.put('/api/groups',json={'groups':['Job'],'renames':{'Work':'Job'}})
     agents={a['id']:a['group'] for a in logged.get('/api/agents').json()}
-    assert agents=={'claude':'Job',aid:''}
-    assert logged.get(f'/api/more-agents/agents/{more["id"]}').json()['group']=='Job'
+    assert agents=={'claude':'Job',aid:'',more['id']:'Job'}
     logged.put('/api/groups',json={'groups':[]})
-    assert logged.get(f'/api/more-agents/agents/{more["id"]}').json()['group']==''
+    assert logged.get(f'/api/agents/{more["id"]}').json()['group']==''
     store=logged.app.state.config
     store.load()
     assert store.config.groups==[]
@@ -68,7 +67,7 @@ def test_more_agents_legacy_groups_migrated(tmp_path):
     (cfg_dir / 'more_agents.toml').write_text('groups = ["Remote", "Lab"]\n\n[server]\nidle_timeout_min = 10\n')
     app = create_app(tmp_path)
     assert app.state.agents.groups() == ['Remote', 'Lab']
-    assert 'groups' not in (cfg_dir / 'more_agents.toml').read_text()
+    assert not (cfg_dir / 'more_agents.toml').exists()
 
 def test_create_without_model_override(logged,tmp_path):
     # The new-agent form sends empty model/effort when the model group follows the global defaults.
@@ -89,7 +88,7 @@ def test_override_off_drops_values(logged,tmp_path):
 
 def test_options_key_ignores_session_fields():
     from claude_agent_sdk import ClaudeAgentOptions
-    from server.options import options_key
+    from server.agents.kinds.claude.options import options_key
     a=ClaudeAgentOptions(system_prompt='x',resume='r1',can_use_tool=lambda *a:None)
     assert options_key(a)==options_key(ClaudeAgentOptions(system_prompt='x',resume='r2'))
     assert options_key(a)!=options_key(ClaudeAgentOptions(system_prompt='y'))

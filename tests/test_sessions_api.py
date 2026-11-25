@@ -1,5 +1,5 @@
 import json
-import server.history
+import server.agents.kinds.claude.history as claude_history
 import server.app
 
 def test_batch_delete(logged,tmp_path):
@@ -20,7 +20,7 @@ def test_search(logged,tmp_path,monkeypatch):
            {'type':'assistant','message':{'content':[{'type':'tool_use','id':'x','name':'Bash','input':{'command':'zebra'}}]}},
            {'type':'assistant','message':{'content':[{'type':'text','text':'Done. The webhook now retries.'}]}}]
     transcript.write_text('\n'.join(json.dumps(x,ensure_ascii=False) for x in lines))
-    monkeypatch.setattr(server.history,'transcript_path',lambda sid,cwd: transcript if sid=='sdk-b' else None)
+    monkeypatch.setattr(claude_history,'transcript_path',lambda sid,cwd: transcript if sid=='sdk-b' else None)
     url=f'/api/agents/{aid}/search'
     assert logged.get(url,params={'q':''}).json()==[]
     hits=logged.get(url,params={'q':'webhook'}).json()
@@ -31,14 +31,14 @@ def test_search(logged,tmp_path,monkeypatch):
     assert [h['session']['id'] for h in hits]==[a] and hits[0]['snippet']==''
 
 def test_session_metadata_and_all_origins_in_lists_and_search(logged,app,tmp_path):
-    from server.store import SessionIndex
+    from server.agents.store import AgentStore as SessionIndex
     index=app.state.index
     first=logged.post('/api/agents/claude/sessions',json={'title':'needle ui'}).json()
     assert (first['origin'],first['parent'],first['extra'])==('ui',None,None)
     parent={'run_id':'run','block_id':'block'}
     extra={'allowed_tools':['Read']}
-    second=index.create('claude','needle workflow',origin='workflow',parent=parent,extra=extra)
-    third=index.create('_temp','needle schedule',origin='schedule',cwd=str(tmp_path))
+    second=index.create_session('claude','claude','needle workflow',origin='workflow',parent=parent,extra=extra)
+    third=index.create_session('_temp','claude','needle schedule',origin='schedule',cwd=str(tmp_path))
     fourth=logged.post('/api/temp/sessions',json={'cwd':str(tmp_path)}).json()
     assert fourth['origin']=='ui' and fourth['extra'] is None
     assert {s['id'] for s in logged.get('/api/agents/claude/sessions').json()}=={first['id'],second['id']}

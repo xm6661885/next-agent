@@ -26,15 +26,13 @@ def router(core, manager):
     async def console():
         rows = await manager.db.fetchall("SELECT * FROM runs WHERE status IN ('queued','running','waiting_input') ORDER BY created_at DESC")
         sessions = []
-        agents, more_agents = core.modules.get('agents'), core.modules.get('more_agents')
-        for module, entries in (('agents', agents.sessions() if agents else []),
-                                ('more_agents', list(more_agents.sessions()) if more_agents else [])):
-            for session in entries:
-                if session.get('origin')!='workflow': continue
-                view = core.bridge.view(module, session['id'])
-                if view['state'] in ACTIVE:
-                    sessions.append(dict(module=module, session_id=session['id'],
-                                         **{k: view[k] for k in ('agent_id', 'title', 'state', 'parent')}))
+        agents = core.modules.get('agents')
+        for session in (agents.all_sessions() if agents else []):
+            if session.get('origin') != 'workflow': continue
+            view = core.bridge.view('agents', session['id'])
+            if view['state'] in ACTIVE:
+                sessions.append(dict(module='agents', kind=view.get('kind', 'claude'), session_id=session['id'],
+                                     **{k: view[k] for k in ('agent_id', 'title', 'state', 'parent')}))
         return {'runs': [runs._run(r, False) for r in rows], 'sessions': sessions}
 
     def settings():

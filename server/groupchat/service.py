@@ -94,9 +94,8 @@ class GroupService:
                 return member.session_id, False
             except Exception: pass
         title = f'{self.group(gid).name or gid} · {self.display_name(member)}'
-        if module == 'agents': sid = self.bridge.create_claude(member.ref, title, origin='group')
-        elif module == 'chat': sid = self.bridge.create_chat(member.ref, title, origin='group')
-        else: sid = self.bridge.create_more(member.ref, title, origin='group')
+        if module == 'agents': sid = self.bridge.create_agent(member.ref, title, origin='group')
+        else: sid = self.bridge.create_chat(member.ref, title, origin='group')
         self.set_session(gid, member.id, sid)
         return sid, True
 
@@ -104,11 +103,9 @@ class GroupService:
         """One turn on the backing session; attachments become uploads where the module supports them."""
         if module == 'agents':
             uploads = [await self.bridge.upload(sid, a['name'], a['path']) for a in attachments]
-            return await self.bridge.run_claude(member.ref, text, session_id=sid, uploads=uploads)
-        if module == 'chat':
-            uploads = [await self.bridge.upload_chat(sid, a['name'], a['path']) for a in attachments if a['is_image']]
-            return await self.bridge.run_chat(member.ref, text, session_id=sid, uploads=uploads)
-        return await self.bridge.run_more(member.ref, text, session_id=sid)
+            return await self.bridge.run_agent(member.ref, text, session_id=sid, uploads=uploads)
+        uploads = [await self.bridge.upload_chat(sid, a['name'], a['path']) for a in attachments if a['is_image']]
+        return await self.bridge.run_chat(member.ref, text, session_id=sid, uploads=uploads)
 
     # Prompt
     def render_prompt(self, group, member):

@@ -15,7 +15,8 @@ def test_external_auth(client):
 
 @pytest.mark.asyncio
 async def test_external_strictly_serial(app):
-    manager=app.state.manager
+    manager=app.state.agents
+    rm=manager.claude_kind.rm
     s1=manager.external_send('claude','one')
     s2=manager.external_send('claude','two')
     assert s1!=s2
@@ -24,9 +25,9 @@ async def test_external_strictly_serial(app):
     assert len(FakeClaudeSDKClient.instances)==1   # second waits for first turn
     FakeClaudeSDKClient.instances[0].push(result(s1,.1))
     await until(lambda:len(FakeClaudeSDKClient.instances)==2 and FakeClaudeSDKClient.instances[1].queries)
-    assert manager.runtimes[s2].session['title']=='two'
+    assert rm.runtimes[s2].session['title']=='two'
     FakeClaudeSDKClient.instances[1].push(result(s2,.1))
-    await until(lambda:manager.runtimes[s2].state=='idle')
+    await until(lambda:rm.runtimes[s2].state=='idle')
     await manager.shutdown()
 
 def test_external_custom_session_id(client):
@@ -37,7 +38,7 @@ def test_external_custom_session_id(client):
     assert client.get('/api/external/send',params={**q,'session_id':'bad/id'}).status_code==400
     r=client.get('/api/external/send',params={**q,'session_id':'123@chatroom'})
     assert r.status_code==200 and r.headers['x-session-id']=='123@chatroom'
-    sessions=client.app.state.manager.index.sessions
+    sessions=client.app.state.store.sessions
     assert sessions['123@chatroom']['origin']=='external'
     r=client.get('/api/external/send',params={**q,'session_id':'123@chatroom'})
     assert r.headers['x-session-id']=='123@chatroom' and len([s for s in sessions if s=='123@chatroom'])==1
@@ -45,10 +46,11 @@ def test_external_custom_session_id(client):
 @pytest.mark.asyncio
 async def test_external_custom_id_uses_uuid_for_cli(app):
     from uuid import UUID
-    manager=app.state.manager
+    manager=app.state.agents
+    rm=manager.claude_kind.rm
     sid=manager.external_send('claude','hi','wxid_abc')
     await until(lambda:FakeClaudeSDKClient.instances and FakeClaudeSDKClient.instances[0].queries)
     UUID(FakeClaudeSDKClient.instances[0].options.session_id)
     FakeClaudeSDKClient.instances[0].push(result(sid,.1))
-    await until(lambda:manager.runtimes[sid].state=='idle')
+    await until(lambda:rm.runtimes[sid].state=='idle')
     await manager.shutdown()

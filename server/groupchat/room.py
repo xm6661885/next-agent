@@ -13,7 +13,7 @@ from ..messaging.kinds import KINDS
 from .config import now, room_host
 
 log = logging.getLogger(__name__)
-MODULES = {'agent': 'agents', 'more_agent': 'more_agents', 'assistant': 'chat'}
+MODULES = {'agent': 'agents', 'assistant': 'chat'}
 SILENT = 'NO_REPLY'
 SILENT_REPLIES = {SILENT, '[PASS]'}   # exact replies that keep the member silent
 
@@ -252,8 +252,7 @@ class Room:
             elif message['role'] == 'system': who = 'System'
             else: who = self.display(message['member'])
             line = f"{who} · {when}: {message['text']}"
-            listed = [a['path'] for a in message['attachments']
-                      if module == 'more_agents' or module == 'chat' and not a['is_image']]
+            listed = [a['path'] for a in message['attachments'] if module == 'chat' and not a['is_image']]
             if listed: line += '\n[files: ' + ', '.join(listed) + ']'
             lines.append(line)
         omitted = max(0, len(lines) - MAX_MESSAGES)
@@ -264,9 +263,7 @@ class Room:
         head = f'[Group "{group.name or group.id}" · new messages]'
         if omitted: head += f'\n({omitted} earlier messages omitted)'
         body = '\n'.join([head, *lines]) if lines else head + '\n(no new messages)'
-        text = f'{body}\n---\nYour turn, {self.service.display_name(member)}. Reply to the group, or answer exactly {SILENT} to stay silent.'
-        if first and module == 'more_agents': text = self.service.render_prompt(group, member) + '\n\n' + text
-        return text
+        return f'{body}\n---\nYour turn, {self.service.display_name(member)}. Reply to the group, or answer exactly {SILENT} to stay silent.'
 
     async def turn(self, mid, parallel=False):
         """Run one member turn; returns the posted text, or None (pass, stopped, error)."""

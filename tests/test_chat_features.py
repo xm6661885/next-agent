@@ -335,27 +335,6 @@ async def test_feature_config_roundtrip(chat):
     assert (await c.patch('/api/chat/config', json={'titles': {'enabled': 'invalid'}})).status_code==422
 
 
-def test_chat_migration(tmp_path, capsys):
-    spec = importlib.util.spec_from_file_location('chat_migration', Path(__file__).parents[1]/'scripts/migrate/chat.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.migrate(tmp_path)
-    path = tmp_path/'config'/'chat.toml'
-    path.parent.mkdir()
-    original = '# Config\n[defaults]\nmodel = "local/small" # conversation\ntitle_model = "local/large" # title\n'
-    path.write_text(original)
-    module.migrate(tmp_path, dry_run=True)
-    assert path.read_text()==original and 'move defaults.title_model' in capsys.readouterr().out
-    module.migrate(tmp_path)
-    migrated = path.read_text()
-    doc = tomlkit.parse(migrated)
-    assert doc['titles']['model']=='local/large' and 'title_model' not in doc['defaults']
-    assert doc['defaults']['model']=='local/small' and '# Config' in migrated and '# conversation' in migrated and '# title' in migrated
-    assert set(doc)=={'defaults', 'titles'}
-    module.migrate(tmp_path)
-    assert path.read_text()==migrated
-
-
 async def test_stop_reply_keeps_title_running(chat, monkeypatch):
     m = chat.manager
     entered, release = asyncio.Event(), asyncio.Event()
@@ -395,19 +374,6 @@ async def test_concurrent_assistant_file_uploads_keep_both_indexes(chat):
     release.set()
     await pending
     assert {r['name'] for r in m.resources.files('_default')}=={'one.txt', 'two.txt'}
-
-
-def test_chat_migration_conflict_does_not_modify_file(tmp_path):
-    spec = importlib.util.spec_from_file_location('chat_migration', Path(__file__).parents[1]/'scripts/migrate/chat.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    path = tmp_path/'config'/'chat.toml'
-    path.parent.mkdir()
-    original = '[defaults]\ntitle_model = "old"\n[titles]\nmodel = "new"\n'
-    path.write_text(original)
-    for dry_run in (True, False):
-        with pytest.raises(ValueError, match='Conflicting'): module.migrate(tmp_path, dry_run=dry_run)
-        assert path.read_text()==original
 
 
 @pytest.mark.parametrize('format', ['openai', 'anthropic'])

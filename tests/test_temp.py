@@ -1,7 +1,7 @@
 import asyncio
 import json
-import server.history
-from server.options import build_options
+import server.agents.kinds.claude.history as claude_history
+from server.agents.kinds.claude.options import build_options
 
 def test_temp_session_lifecycle(logged,app,tmp_path):
     work=tmp_path/'proj'; work.mkdir(); (work/'sub').mkdir(); (work/'.hid').mkdir()
@@ -11,8 +11,7 @@ def test_temp_session_lifecycle(logged,app,tmp_path):
     assert [x['id'] for x in logged.get('/api/temp/sessions').json()]==[s['id']]
     assert '_temp' not in [a['id'] for a in logged.get('/api/agents').json()]
     assert logged.get('/api/agents/_temp').json()['name']=='Claude Code'
-    manager=app.state.manager
-    agent=manager.session_agent(app.state.index.sessions[s['id']])
+    agent=app.state.agents.claude_kind.rm.session_agent(app.state.store.sessions[s['id']])
     assert agent.cwd==str(work)
     opts=build_options(agent,app.state.index.sessions[s['id']],app.state.config.config.defaults,
                        app.state.config.config.server,None)
@@ -63,7 +62,7 @@ def test_temp_search_uses_each_cwd(logged,app,tmp_path,monkeypatch):
     app.state.index.update(second,sdk_session_id='sdk-two')
     (one/'sdk-one.jsonl').write_text(json.dumps({'type':'assistant','message':{'content':[{'type':'text','text':'alpha needle'}]}}))
     (two/'sdk-two.jsonl').write_text(json.dumps({'type':'user','message':{'content':'beta needle'}}))
-    monkeypatch.setattr(server.history,'transcript_path',lambda sid,cwd: __import__('pathlib').Path(cwd)/(sid+'.jsonl'))
+    monkeypatch.setattr(claude_history,'transcript_path',lambda sid,cwd: __import__('pathlib').Path(cwd)/(sid+'.jsonl'))
     hits=logged.get('/api/agents/_temp/search',params={'q':'needle'}).json()
     assert {h['session']['id'] for h in hits}=={first,second}
     assert logged.get('/api/agents/_temp').json()['status']['last_session']['id']==second

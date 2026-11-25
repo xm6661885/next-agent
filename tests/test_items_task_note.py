@@ -1,5 +1,5 @@
 from claude_agent_sdk import UserMessage, SystemMessage
-from server.items import ItemBuilder, task_notification
+from server.agents.kinds.claude.items import ItemBuilder, task_notification
 
 NOTE = '<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>tu</tool-use-id>\n<status>completed</status>\n<summary>Agent "x" completed</summary>\n</task-notification>'
 

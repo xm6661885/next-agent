@@ -4,7 +4,7 @@ from claude_agent_sdk.types import ToolPermissionContext, PermissionUpdate, Perm
 
 @pytest.mark.asyncio
 async def test_permission_mappings(app):
-    sid=app.state.index.create('claude')['id']; runtime=app.state.manager.get_or_create(sid)
+    sid=app.state.agents.create_session('claude')['id']; runtime=app.state.agents.runtime(sid)
     callback=runtime.permissions.make_can_use_tool()
     async def ask(name,input,ctx=None):
         task=asyncio.create_task(callback(name,input,ctx or ToolPermissionContext(tool_use_id='tool1')))
