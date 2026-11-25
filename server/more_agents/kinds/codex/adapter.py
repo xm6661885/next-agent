@@ -81,6 +81,12 @@ class CodexKind:
         await self.release(agent.id, process)
         return self.cache[agent.id]
 
+    def options(self, agent):
+        return dict(config_options=[], modes=None, updated_at=None)
+
+    async def refresh_options(self, agent):
+        return await self.test(agent)
+
     async def test(self, agent):
         try:
             async with asyncio.timeout(10):

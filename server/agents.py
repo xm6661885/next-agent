@@ -9,6 +9,7 @@ from .config import Agent, GROUPS, TempAgent, TEMP_AGENT, effective
 class AgentService:
     def __init__(self, config, index, manager, paths):
         self.config, self.index, self.manager, self.paths = config, index, manager, paths
+        self.core = None
 
     def get(self, aid):
         if aid == TEMP_AGENT: return self.manager.agent(aid)
@@ -127,12 +128,18 @@ class AgentService:
         self.config.save()
         await self.changed(aid)
 
-    async def reorder(self, ids):
+    async def reorder(self, ids=None, orders=None):
         actual = {a.id for a in self.config.config.agents}
-        if len(ids) != len(actual) or set(ids) != actual:
-            raise HTTPException(400, 'ids must contain every agent exactly once')
-        for entry in self.config.doc['agents']:
-            entry['order'] = ids.index(entry['id'])
+        if orders is not None:
+            if not isinstance(orders, dict) or set(orders) != actual or not all(isinstance(v, int) and not isinstance(v, bool) for v in orders.values()):
+                raise HTTPException(400, 'orders must map every agent id to an integer')
+            for entry in self.config.doc.get('agents', []):
+                entry['order'] = orders[entry['id']]
+        else:
+            if not isinstance(ids, list) or len(ids) != len(actual) or set(ids) != actual:
+                raise HTTPException(400, 'ids must contain every agent exactly once')
+            for entry in self.config.doc.get('agents', []):
+                entry['order'] = ids.index(entry['id'])
         self.config.save()
         await self.changed('')
 
@@ -143,8 +150,20 @@ class AgentService:
     def groups(self):
         return self.config.config.groups
 
+    def add_groups(self, names):
+        """Append any missing valid group names into agents.toml (used for one-time config migration)."""
+        import tomlkit
+        existing = list(self.config.config.groups)
+        added = [g.strip() for g in names if isinstance(g, str) and g.strip() and len(g.strip()) <= 40 and g.strip() not in existing]
+        if not added:
+            return existing
+        merged = existing + list(dict.fromkeys(added))
+        self.config.doc['groups'] = tomlkit.array(merged)
+        self.config.save()
+        return self.groups()
+
     async def set_groups(self, groups, renames=None):
-        """Replace the group list. renames maps old name -> new name; agents in a dropped group become ungrouped."""
+        """Replace the shared group list. renames maps old name -> new name; agents in a dropped group become ungrouped."""
         import tomlkit
         if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
             raise HTTPException(422, 'groups must be a list of strings')
@@ -160,6 +179,9 @@ class AgentService:
             entry['group'] = group if group in groups else ''
         self.config.doc['groups'] = tomlkit.array(groups) if groups else tomlkit.array()
         self.config.save()
+        more = self.core.modules.get('more_agents') if self.core else None
+        if more and hasattr(more, 'sync_groups'):
+            more.sync_groups(groups, renames)
         await self.changed('')
         return self.groups()
 

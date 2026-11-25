@@ -10,6 +10,7 @@ from ..paths import atomic_write
 from .config import now
 
 IMAGE_MIMES = {'image/png', 'image/jpeg', 'image/gif', 'image/webp'}
+_UNSET = object()
 
 
 def page(items, before=None, limit=200):
@@ -23,6 +24,7 @@ class MoreAgentsStore:
         self.root = root / 'more_agents'
         self.path = self.root / 'sessions.json'
         self.avatars = self.root / 'avatars'
+        self.options_dir = self.root / 'options'
         self.sessions = json.loads(self.path.read_text()) if self.path.exists() else {}
         if not self.path.exists(): self.save()
 
@@ -77,3 +79,49 @@ class MoreAgentsStore:
         record = self.upload_index(sid).get(fid)
         if not record: raise HTTPException(404, 'Upload not found')
         return record
+
+    def load_options(self, aid):
+        path = self.options_dir / f'{aid}.json'
+        if path.exists():
+            try:
+                data = json.loads(path.read_text())
+                return {
+                    'config_options': data.get('config_options') or [],
+                    'modes': data.get('modes'),
+                    'updated_at': data.get('updated_at'),
+                }
+            except (OSError, ValueError):
+                pass
+        # Fall back to the newest session of this agent that has discovered options/modes.
+        for s in sorted(self.sessions.values(), key=lambda x: x.get('updated_at', ''), reverse=True):
+            if s.get('agent_id') == aid and (s.get('config_options') or s.get('modes')):
+                return {
+                    'config_options': s.get('config_options') or [],
+                    'modes': s.get('modes'),
+                    'updated_at': s.get('updated_at'),
+                }
+        return {'config_options': [], 'modes': None, 'updated_at': None}
+
+    def save_options(self, aid, *, config_options=_UNSET, modes=_UNSET):
+        path = self.options_dir / f'{aid}.json'
+        current = {'config_options': [], 'modes': None, 'updated_at': None}
+        if path.exists():
+            try:
+                data = json.loads(path.read_text())
+                current = {
+                    'config_options': data.get('config_options') or [],
+                    'modes': data.get('modes'),
+                    'updated_at': data.get('updated_at'),
+                }
+            except (OSError, ValueError):
+                pass
+        if config_options is not _UNSET:
+            current['config_options'] = config_options or []
+        if modes is not _UNSET:
+            current['modes'] = modes
+        current['updated_at'] = now()
+        atomic_write(path, json.dumps(current, ensure_ascii=False, indent=2))
+        return current
+
+    def delete_options(self, aid):
+        (self.options_dir / f'{aid}.json').unlink(missing_ok=True)

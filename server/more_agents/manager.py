@@ -100,6 +100,14 @@ class MoreAgentsManager:
         agent = self.agent(aid)
         return await self.kind(agent.kind).test(agent)
 
+    def options(self, aid):
+        agent = self.agent(aid)
+        return self.kind(agent.kind).options(agent)
+
+    async def refresh_options(self, aid):
+        agent = self.agent(aid)
+        return await self.kind(agent.kind).refresh_options(agent)
+
     def prepare(self, sid):
         runtime = self.runtime(sid)
         if runtime.warm_future is None or runtime.warm_future.done():
@@ -244,6 +252,21 @@ class MoreAgentsManager:
         await asyncio.gather(*(runtime.close() for runtime in self.runtimes.values()))
         await asyncio.gather(*(kind.shutdown() for kind in self.registry.values()))
 
+    def shared_groups(self):
+        agents_mod = self.core.modules.get('agents')
+        return agents_mod.groups() if agents_mod and hasattr(agents_mod, 'groups') else []
+
+    def migrate_groups(self):
+        """One-time migration: fold legacy more_agents.toml groups into agents.toml and drop the key."""
+        if 'groups' not in self.config.doc:
+            return
+        legacy = list(self.config.doc.get('groups') or [])
+        agents_mod = self.core.modules.get('agents')
+        if legacy and agents_mod and hasattr(agents_mod, 'add_groups'):
+            agents_mod.add_groups(legacy)
+        del self.config.doc['groups']
+        self.config.save()
+
     async def create_agent(self, data):
         data = dict(data)
         if not data.get('id'):
@@ -252,7 +275,7 @@ class MoreAgentsManager:
         try: agent = TypeAdapter(Agent).validate_python(data)
         except ValidationError as exc: raise HTTPException(422, str(exc)) from exc
         if any(a.id==agent.id for a in self.config.data.agents): raise HTTPException(409, 'Agent id already exists')
-        if agent.group and agent.group not in self.config.data.groups: raise HTTPException(422, 'Unknown group')
+        if agent.group and agent.group not in self.shared_groups(): raise HTTPException(422, 'Unknown group')
         if 'agents' not in self.config.doc: self.config.doc['agents'] = tomlkit.aot()
         self.config.doc['agents'].append(tomlkit.item(agent.model_dump()))
         self.config.save()
@@ -268,7 +291,7 @@ class MoreAgentsManager:
         data.pop('created_at', None)
         try: updated = TypeAdapter(Agent).validate_python({**agent.model_dump(), **data})
         except ValidationError as exc: raise HTTPException(422, str(exc)) from exc
-        if updated.group and updated.group not in self.config.data.groups: raise HTTPException(422, 'Unknown group')
+        if updated.group and updated.group not in self.shared_groups(): raise HTTPException(422, 'Unknown group')
         entry = next(e for e in self.config.doc['agents'] if e['id']==aid)
         for key in data: entry[key] = getattr(updated, key)
         self.config.save()
@@ -287,23 +310,35 @@ class MoreAgentsManager:
         self.config.save()
         (self.store.avatars / aid).unlink(missing_ok=True)
         (self.store.avatars / (aid+'.mime')).unlink(missing_ok=True)
+        self.store.delete_options(aid)
+        (self.store.root / 'models' / (aid+'.json')).unlink(missing_ok=True)
         self.info.pop(aid, None)
         self.changed_event()
 
-    def reorder(self, ids):
+    def reorder(self, ids=None, orders=None):
         actual = {a.id for a in self.config.data.agents}
-        if len(ids)!=len(actual) or set(ids)!=actual: raise HTTPException(400, 'ids must contain every agent exactly once')
-        for entry in self.config.doc.get('agents', []): entry['order'] = ids.index(entry['id'])
+        if orders is not None:
+            if not isinstance(orders, dict) or set(orders)!=actual or not all(isinstance(v, int) and not isinstance(v, bool) for v in orders.values()):
+                raise HTTPException(400, 'orders must map every agent id to an integer')
+            for entry in self.config.doc.get('agents', []): entry['order'] = orders[entry['id']]
+        else:
+            if not isinstance(ids, list) or len(ids)!=len(actual) or set(ids)!=actual:
+                raise HTTPException(400, 'ids must contain every agent exactly once')
+            for entry in self.config.doc.get('agents', []): entry['order'] = ids.index(entry['id'])
         self.config.save()
         self.changed_event()
 
-    def set_groups(self, groups, renames):
-        try: groups = MoreAgentsConfig(groups=groups).groups
-        except ValidationError as exc: raise HTTPException(422, str(exc)) from exc
+    def sync_groups(self, groups, renames):
+        """Apply shared group renames/deletions from agents.toml to More Agents entries."""
+        changed = False
         for entry in self.config.doc.get('agents', []):
-            group = renames.get(entry.get('group', ''), entry.get('group', ''))
-            entry['group'] = group if group in groups else ''
-        self.config.doc['groups'] = groups
-        self.config.save()
-        self.changed_event()
-        return groups
+            cur = entry.get('group', '')
+            if not cur: continue
+            nxt = renames.get(cur, cur)
+            nxt = nxt if nxt in groups else ''
+            if nxt != cur:
+                entry['group'] = nxt
+                changed = True
+        if changed:
+            self.config.save()
+            self.changed_event()

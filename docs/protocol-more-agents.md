@@ -7,15 +7,15 @@ To connect your own agent, see `protocol-acp-agent.md` (wire protocol a remote A
 
 ## Configuration and discovery
 
-`MoreAgentsConfig` is `{groups:[], server:{idle_timeout_min:10}, agents:[AcpAgent|AcpStdioAgent|CodexAgent]}`; the agent union is
-discriminated by required `kind`. Idle timeout applies to local subprocess kinds (`acp_stdio` and `codex`; remote TCP `acp` connections are kept alive and auto-reconnect, capped at 30s backoff); zero disables it. Common fields:
+`MoreAgentsConfig` is `{server:{idle_timeout_min:10}, agents:[AcpAgent|AcpStdioAgent|CodexAgent]}`; the agent union is
+discriminated by required `kind`. Agent `group` values share the unified `groups` list in `agents.toml` (`/api/groups`); legacy `groups` keys in `more_agents.toml` are migrated into `agents.toml` automatically on startup. Idle timeout applies to local subprocess kinds (`acp_stdio` and `codex`; remote TCP `acp` connections are kept alive and auto-reconnect, capped at 30s backoff); zero disables it. Common fields:
 `id, kind, name, avatar='crab:blue', description='', group='', order=0, reachable=false, timestamp=false, builtin_tools=false, created_at, cwd`.
 IDs match `^[a-z0-9-]{1,40}$`; omitted IDs on creation are derived from the name. `id` and `kind` are immutable.
 
 | kind | Additional fields and defaults |
 |---|---|
-| `acp` | `host` (required), `port` (required, 1..65535), `token=''`, `cwd='/'`, `config_defaults={}`, `mcp_servers={}`, `builtin_mcp={}` |
-| `acp_stdio` | `command` (required), `args=[]`, `env={}`, `cwd='~'`, `config_defaults={}`, `mcp_servers={}`, `builtin_mcp={}` |
+| `acp` | `host` (required), `port` (required, 1..65535), `token=''`, `cwd='/'`, `config_defaults={}`, `mode_default=''`, `mcp_servers={}`, `builtin_mcp={}` |
+| `acp_stdio` | `command` (required), `args=[]`, `env={}`, `cwd='~'`, `config_defaults={}`, `mode_default=''`, `mcp_servers={}`, `builtin_mcp={}` |
 | `codex` | `command='codex'`, `args=[]`, `env={}`, `cwd='~'`, `model=''`, `effort=''`, `mode='full-access'`, `instructions=''` |
 
 Empty model means the CLI default; empty effort means model default. `args` are extra **app-server** arguments.
@@ -47,7 +47,7 @@ agent's process when its last connected session disconnects. Process exit cancel
 sessions offline and completes active turns with `disconnected`.
 
 Storage: `sessions.json` (session map), `items/<sid>.jsonl` (normalized transcript), `uploads/<sid>/<fid>` and
-`uploads/<sid>/index.json`, `avatars/<aid>` plus `<aid>.mime`, `models/<aid>.json` (Codex model cache).
+`uploads/<sid>/index.json`, `avatars/<aid>` plus `<aid>.mime`, `models/<aid>.json` (Codex model cache), `options/<aid>.json` (ACP config options & modes cache).
 Items flush at most once per second during streaming and immediately at turn end/disconnect. Restart clears stale streaming
 flags and cancels pending user items; it never re-executes persisted messages.
 
@@ -125,11 +125,12 @@ All paths below are under `/api/more-agents`.
 | GET | `/kinds` | `[{kind,name,description}]` |
 | GET/POST | `/agents` | List agent views / create discriminated agent (kind/name required; ACP host/port required) |
 | GET/PATCH/DELETE | `/agents/{aid}` | Agent view / partial stored fields / `{ok:true}` |
-| POST | `/agents/reorder` | `{ids}` containing every agent exactly once -> `{ok:true}` |
-| GET/PUT | `/groups` | `{groups,renames?}` -> `{groups}` |
+| POST | `/agents/reorder` | `{ids}` containing every agent once, or `{orders:{id:int}}` -> `{ok:true}` |
 | GET/PATCH | `/settings` | `{idle_timeout_min}` |
 | GET/POST | `/agents/{aid}/avatar` | Image bytes / multipart `file` (2 MiB max) -> agent view |
-| POST | `/agents/{aid}/test` | `{ok,info,config_options,error?,models?}`; failures return ok:false |
+| POST | `/agents/{aid}/test` | `{ok,info,config_options,modes?,updated_at?,error?,models?}`; failures return ok:false; updates ACP options cache |
+| GET | `/agents/{aid}/options` | Cached ACP `{config_options,modes,updated_at}` (falls back to newest session metadata; Codex returns empty) |
+| POST | `/agents/{aid}/options/refresh` | Probe ACP agent (`initialize` + `session/new`), update cache -> `{ok,info,config_options,modes,updated_at,error?}` |
 | GET | `/agents/{aid}/models` | Cached native model list, ACP `[]` |
 | GET/POST | `/agents/{aid}/sessions` | Session views newest first (optional `offset`, `limit`) / `{cwd?,title?}` -> session view, preload scheduled |
 | GET | `/agents/{aid}/search?q=` | `[{session,snippet}]` over persisted items |
@@ -175,7 +176,7 @@ queues as a normal turn. Bridge run/start always queue separate turns. Closing t
 ## Native transports and public API
 
 ACP (`acp` over TCP with optional `AUTH <token>\n`; `acp_stdio` over a per-session local subprocess with inherited env plus `env` and drained stderr) uses newline JSON-RPC, initialize protocol version 1 (filesystem and terminal
-capabilities disabled), session/new or session/load using **session.cwd**, `config_defaults` on new sessions, session/prompt,
+capabilities disabled), session/new or session/load using **session.cwd**, `config_defaults` and `mode_default` on new sessions (ACP errors on defaults log a warn notice instead of failing connect), session/prompt,
 session/cancel, session/set_config_option and session/set_mode. On `session/load`, previously selected options/modes are re-applied if the server resets them to defaults. `usage_update` updates session `context` and `session/prompt` `usage` is recorded on result items. Load replay is suppressed. Failed native load adds a notice
 and starts a fresh remote session, preserving local history.
 

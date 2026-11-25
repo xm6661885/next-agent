@@ -177,9 +177,9 @@ Requests never time out. They stay open until a device answers, the user interru
 | GET | `/api/agents/{id}` | | `Agent` |
 | PATCH | `/api/agents/{id}` | partial Agent | `Agent` |
 | DELETE | `/api/agents/{id}` | | `{ok}` (stops live sessions, removes it from config and its index entries; transcripts are kept) |
-| POST | `/api/agents/reorder` | `{ids: [..]}` | `{ok}` |
-| GET | `/api/groups` | | `{groups: [string]}` user-defined agent groups, in display order |
-| PUT | `/api/groups` | `{groups: [string], renames?: {old: new}}` | `{groups}`. Replaces the whole list (unique, non-empty, at most 40 chars, else `422`). Agents in a renamed group follow `renames`; agents whose group is dropped get `group = ""`. Emits `agents_changed`. |
+| POST | `/api/agents/reorder` | `{ids: [..]}` or `{orders: {id: int}}` | `{ok}` |
+| GET | `/api/groups` | | `{groups: [string]}` shared agent groups (Claude + More Agents), in display order |
+| PUT | `/api/groups` | `{groups: [string], renames?: {old: new}}` | `{groups}`. Replaces the shared list (unique, non-empty, at most 40 chars, else `422`). Both Claude and More Agents follow `renames` and clear dropped groups to `""`. Emits `agents_changed` (and `more_agents_changed` when More Agents change). |
 | GET/PUT | `/api/agents/{id}/claude-md` | PUT `{content}` | `{content, path, exists}`. With `claude_md=inherit` this reads and writes `<cwd>/CLAUDE.md`. With `custom` it uses `data/agents/profiles/<id>/CLAUDE.md`. |
 | GET | `/api/agents/{id}/avatar` | | image bytes (`404` if none) |
 | POST | `/api/agents/{id}/avatar` | multipart `file` (png/jpeg/webp/gif, at most 2 MB) | `Agent` (avatar = "file") |

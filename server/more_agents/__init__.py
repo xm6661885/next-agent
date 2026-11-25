@@ -7,6 +7,7 @@ from .routes import router
 def mount(app, core):
     config = config_file(core)
     manager = MoreAgentsManager(core, config, MoreAgentsStore(core.paths.root))
+    manager.migrate_groups()
     core.modules['more_agents'] = manager
     core.modules['overview_more_agents'] = lambda: {'more_agents_agents': len(config.data.agents), 'sessions': len(manager.store.sessions)}
     core.hello.append(lambda: {'more_agents_sessions': [{k: manager.view(sid)[k] for k in ('id', 'agent_id', 'state', 'pending', 'unread')}

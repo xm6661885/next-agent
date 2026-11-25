@@ -6,8 +6,8 @@ import { moreAgentsVersion, toast, toastError } from '../../lib/store'
 import { back, navigate } from '../../lib/router'
 import { CRAB_COLORS, Crab, Spark } from '../../components/crab'
 import { BackButton, SecretInput, Segmented, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
-import { IconBolt, IconTrash } from '../../components/icons'
-import { moreAgentsApi, type MoreAgent, type AcpAgent, type AcpStdioAgent, type CodexAgent, type ConfigOption, type Model } from './api'
+import { IconBolt, IconRefresh, IconTrash } from '../../components/icons'
+import { moreAgentsApi, type MoreAgent, type AcpAgent, type AcpStdioAgent, type CodexAgent, type ConfigOption, type AgentModes, type AgentOptions, type Model } from './api'
 import { MoreAgentAvatar } from './chat/Chat'
 import { ModelPicker } from '../../components/ModelPicker'
 import { EffortSlider } from '../../components/EffortSlider'
@@ -15,9 +15,9 @@ import { DirPicker } from '../../components/DirPicker'
 import { ChannelsBlock } from '../channels/ChannelsBlock'
 import type { ConfigForm } from '../../lib/types'
 
-const BLANK_ACP: Partial<AcpAgent> = { kind: 'acp', name: '', avatar: 'crab:blue', description: '', group: '', host: '', port: 8788, token: '', cwd: '/', config_defaults: {}, mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false, builtin_tools: false }
+const BLANK_ACP: Partial<AcpAgent> = { kind: 'acp', name: '', avatar: 'crab:blue', description: '', group: '', host: '', port: 8788, token: '', cwd: '/', config_defaults: {}, mode_default: '', mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false, builtin_tools: false }
 const BLANK_CODEX: Partial<CodexAgent> = { kind: 'codex', name: '', avatar: 'crab:blue', description: '', group: '', command: 'codex', args: [], env: {}, cwd: '~', model: '', effort: '', mode: 'full-access', instructions: '', reachable: false, timestamp: false, builtin_tools: false }
-const BLANK_ACP_STDIO: Partial<AcpStdioAgent> = { kind: 'acp_stdio', name: '', avatar: 'crab:blue', description: '', group: '', command: '', args: [], env: {}, cwd: '~', config_defaults: {}, mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false, builtin_tools: false }
+const BLANK_ACP_STDIO: Partial<AcpStdioAgent> = { kind: 'acp_stdio', name: '', avatar: 'crab:blue', description: '', group: '', command: '', args: [], env: {}, cwd: '~', config_defaults: {}, mode_default: '', mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false, builtin_tools: false }
 
 export function MoreAgentSettings({ agentId }: { agentId?: string }) {
   const isNew = !agentId
@@ -27,7 +27,10 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
   const [groups, setGroups] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [tested, setTested] = useState<{ ok: boolean; error?: string; config_options?: ConfigOption[]; info?: AcpAgent['info']; models?: Model[] } | null>(null)
+  const [tested, setTested] = useState<{ ok: boolean; error?: string; config_options?: ConfigOption[]; modes?: AgentModes | null; updated_at?: string | null; info?: AcpAgent['info']; models?: Model[] } | null>(null)
+  const [cachedOpts, setCachedOpts] = useState<AgentOptions>({ config_options: [], modes: null, updated_at: null })
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshErr, setRefreshErr] = useState('')
   const [models, setModels] = useState<Model[]>([])
   const [dirPicker, setDirPicker] = useState(false)
   const [form, setForm] = useState<ConfigForm | null>(null)
@@ -38,6 +41,9 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
   useEffect(() => { api.config().then(setForm).catch(() => {}) }, [])
 
   useEffect(() => {
+    setTested(null)
+    setCachedOpts({ config_options: [], modes: null, updated_at: null })
+    setRefreshErr('')
     if (!isNew) {
       moreAgentsApi.agent(agentId!).then((x) => {
         setA(x)
@@ -45,6 +51,7 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
         if (x.kind === 'acp' || x.kind === 'acp_stdio') {
           setMcpJson(JSON.stringify(x.mcp_servers || {}, null, 2))
           setMcpErr('')
+          moreAgentsApi.options(agentId!).then(setCachedOpts).catch(() => {})
         }
         if (x.kind === 'codex') loadModels(agentId!)
       }).catch(toastError)
@@ -58,7 +65,7 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
       setMcpJson('{}')
       setMcpErr('')
     }
-    moreAgentsApi.groups().then((g) => setGroups(g.groups)).catch(() => {})
+    api.groups().then((g) => setGroups(g.groups)).catch(() => {})
   }, [agentId])
 
   const loadModels = (id: string) => {
@@ -100,7 +107,7 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
     if (isAcpKind && mcpErr) return toast('Fix the MCP servers JSON first', 'error')
     const body: any = { ...a }
     if (isAcpKind) body.mcp_servers = mcpJson.trim() ? JSON.parse(mcpJson) : {}
-    delete body.status; delete body.info
+    delete body.status; delete body.info; delete body.capabilities; delete body.recent
     setSaving(true)
     try {
       const saved = isNew ? await moreAgentsApi.create(body as any) : await moreAgentsApi.update(agentId!, body)
@@ -113,6 +120,21 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
       }
     } catch (e) { toastError(e) } finally { setSaving(false) }
   }
+  const connDirty = (() => {
+    if (isNew || !orig) return isNew
+    try {
+      const o = JSON.parse(orig) as any
+      if (a.kind === 'acp') {
+        const x = a as Partial<AcpAgent>
+        return x.host !== o.host || x.port !== o.port || (x.token || '') !== (o.token || '') || x.cwd !== o.cwd
+      }
+      if (a.kind === 'acp_stdio') {
+        const x = a as Partial<AcpStdioAgent>
+        return x.command !== o.command || JSON.stringify(x.args || []) !== JSON.stringify(o.args || []) || JSON.stringify(x.env || {}) !== JSON.stringify(o.env || {}) || x.cwd !== o.cwd
+      }
+    } catch { return true }
+    return false
+  })()
   const test = async () => {
     if (isNew || dirty) return toast('Save first, then test the connection', 'error')
     setTesting(true); setTested(null)
@@ -120,7 +142,27 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
       const result = await moreAgentsApi.test(agentId!)
       setTested(result)
       if (result.models) setModels(result.models)
+      if (result.ok && isAcpKind) {
+        setCachedOpts({ config_options: result.config_options || [], modes: result.modes ?? null, updated_at: result.updated_at ?? null })
+        setRefreshErr('')
+      }
     } catch (e) { toastError(e) } finally { setTesting(false) }
+  }
+  const refreshOptions = async () => {
+    if (isNew) return toast('Save the agent first, then refresh options', 'error')
+    if (connDirty) return toast('Save connection settings first, then refresh options', 'error')
+    setRefreshing(true); setRefreshErr('')
+    try {
+      const result = await moreAgentsApi.refreshOptions(agentId!)
+      if (result.ok) {
+        setCachedOpts({ config_options: result.config_options || [], modes: result.modes ?? null, updated_at: result.updated_at ?? null })
+        toast('Options refreshed')
+      } else {
+        const msg = result.error || 'Failed to fetch options'
+        setRefreshErr(msg)
+        toast(msg, 'error')
+      }
+    } catch (e) { toastError(e) } finally { setRefreshing(false) }
   }
   const remove = async () => {
     if (!await confirmDialog({ title: `Delete ${a.name}?`, body: 'The agent and its conversation list are removed from next-agent.', confirm: 'Delete agent', danger: true })) return
@@ -134,7 +176,8 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
     try { const saved = await moreAgentsApi.uploadAvatar(agentId!, f); setA({ ...a, avatar: saved.avatar, order: saved.order }); toast('Avatar updated') } catch (err) { toastError(err) }
   }
 
-  const options = tested?.config_options || []
+  const options = cachedOpts.config_options || []
+  const cachedModes = cachedOpts.modes
   const kind = a.kind || 'acp'
   const acp = kind === 'acp' ? (a as Partial<AcpAgent>) : null
   const stdio = kind === 'acp_stdio' ? (a as Partial<AcpStdioAgent>) : null
@@ -202,6 +245,7 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
                     class={`chip ${(a.group || '') === g ? 'pink' : ''}`} onClick={() => set('group', g)}>{g || 'None'}</button>
                 ))}
               </div>
+              <span class="fhint">Manage groups from the tag button on Home.</span>
             </div>}
           </div>
 
@@ -274,29 +318,84 @@ export function MoreAgentSettings({ agentId }: { agentId?: string }) {
             </>
           )}
 
-          {acpLike && (
-            <>
-              {options.length > 0 && <>
-                <div class="group-title">Defaults for new chats</div>
+          {acpLike && !isNew && (() => {
+            const defaults = acpLike.config_defaults || {}
+            const optionIds = new Set(options.map((o) => o.id))
+            const extraDefaults = Object.entries(defaults).filter(([k]) => !optionIds.has(k))
+            const hasModeOption = options.some((o) => o.category === 'mode')
+            const availModes = cachedModes?.availableModes || []
+            const modeDefault = acpLike.mode_default || ''
+            const showModes = !hasModeOption && (availModes.length > 1 || !!modeDefault)
+            const hasContent = showModes || options.length > 0 || extraDefaults.length > 0
+            return (
+              <>
+                <div class="group-title" style={{ display: 'flex', alignItems: 'center' }}>
+                  <span style={{ flex: 1 }}>Defaults for new chats</span>
+                  <button type="button" class="btn small ghost" style={{ textTransform: 'none', letterSpacing: 'normal' }}
+                    disabled={refreshing || testing} onClick={refreshOptions}>
+                    {refreshing ? <span class="spinner" /> : <IconRefresh width={14} height={14} />} Refresh
+                  </button>
+                </div>
                 <div class="group">
+                  {refreshErr && <div class="field"><span class="fhint err">{refreshErr}</span></div>}
+                  {showModes && (
+                    <div class="field"><span class="flabel">Mode</span>
+                      <div class="chips">
+                        <button key="__agent_default__" type="button" class={`chip ${!modeDefault ? 'pink' : ''}`}
+                          onClick={() => set('mode_default', '')}>Agent default</button>
+                        {availModes.map((m) => (
+                          <button key={m.id} type="button" title={m.description} class={`chip ${modeDefault === m.id ? 'pink' : ''}`}
+                            onClick={() => set('mode_default', m.id)}>{m.name}</button>
+                        ))}
+                        {modeDefault && !availModes.some((m) => m.id === modeDefault) && (
+                          <button key="__stale_mode__" type="button" class="chip pink"
+                            onClick={() => set('mode_default', '')}>{modeDefault} (unavailable) ×</button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   {options.map((o) => {
-                    const defaults = acpLike.config_defaults || {}
+                    const hasVal = Object.prototype.hasOwnProperty.call(defaults, o.id)
+                    const curVal = hasVal ? defaults[o.id] : undefined
+                    const knownVals = new Set(o.options.map((v) => v.value))
                     return (
                       <div key={o.id} class="field"><span class="flabel">{o.name}</span>
                         <div class="chips">
-                          {[{ value: '', name: 'Agent default' }, ...o.options].map((v) => (
-                            <button key={v.value} type="button" class={`chip ${(defaults[o.id] || '') === v.value ? 'pink' : ''}`}
-                              onClick={() => { const d = { ...defaults }; if (v.value) d[o.id] = v.value; else delete d[o.id]; set('config_defaults', d) }}>{v.name}</button>
+                          <button key="__agent_default__" type="button" class={`chip ${!hasVal ? 'pink' : ''}`}
+                            onClick={() => { const d = { ...defaults }; delete d[o.id]; set('config_defaults', d) }}>Agent default</button>
+                          {o.options.map((v) => (
+                            <button key={v.value} type="button" title={v.description} class={`chip ${hasVal && curVal === v.value ? 'pink' : ''}`}
+                              onClick={() => { const d = { ...defaults }; d[o.id] = v.value; set('config_defaults', d) }}>{v.name}</button>
                           ))}
+                          {hasVal && !knownVals.has(curVal!) && (
+                            <button key="__stale__" type="button" class="chip pink"
+                              onClick={() => { const d = { ...defaults }; delete d[o.id]; set('config_defaults', d) }}>{curVal || '(empty)'} (unavailable) ×</button>
+                          )}
                         </div>
                       </div>
                     )
                   })}
+                  {extraDefaults.length > 0 && (
+                    <div class="field"><span class="flabel">{options.length ? 'Other saved defaults' : 'Saved defaults'}</span>
+                      <div class="chips">
+                        {extraDefaults.map(([k, v]) => (
+                          <button key={k} type="button" class="chip pink"
+                            onClick={() => { const d = { ...defaults }; delete d[k]; set('config_defaults', d) }}>{k} = {v} ×</button>
+                        ))}
+                      </div>
+                      <span class="fhint">Click a chip to remove it, or tap Refresh to fetch current options.</span>
+                    </div>
+                  )}
+                  {!hasContent && !refreshErr && (
+                    <div class="field"><span class="fhint">No options fetched yet. Tap Refresh to pull available settings from the agent.</span></div>
+                  )}
                 </div>
-              </>}
-              {!options.length && acpLike.config_defaults && Object.keys(acpLike.config_defaults).length > 0 && <p class="fhint" style={{ padding: '10px 4px 0' }}>Defaults set: {Object.entries(acpLike.config_defaults).map(([k, v]) => `${k} = ${v}`).join(', ')}. Test the connection to change them.</p>}
-            </>
-          )}
+                {cachedOpts.updated_at && (
+                  <p class="fhint" style={{ padding: '6px 4px 0' }}>Applied when starting a new conversation. Last fetched {new Date(cachedOpts.updated_at).toLocaleString()}.</p>
+                )}
+              </>
+            )
+          })()}
 
           {codex && (
             <>

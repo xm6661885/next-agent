@@ -67,6 +67,7 @@ def create_app(data_dir=None):
     core.bridge=AgentBridge(core,manager)
     core.bridge.uploads=uploads
     manager.core=core
+    agents.core=core
     @asynccontextmanager
     async def lifespan(app):
         manager.reaper_task=asyncio.create_task(manager.reaper())
@@ -143,7 +144,8 @@ def create_app(data_dir=None):
         return await agents.create(await request.json())
     @app.post('/api/agents/reorder')
     async def agents_reorder(request:Request,_:None=Depends(require)):
-        await agents.reorder((await request.json())['ids'])
+        body=await request.json()
+        await agents.reorder(ids=body.get('ids'),orders=body.get('orders'))
         return {'ok':True}
     @app.get('/api/groups')
     async def groups_get(_:None=Depends(require)): return {'groups':agents.groups()}
@@ -522,6 +524,7 @@ def create_app(data_dir=None):
     # Modules register their own routes; order matters only for the SPA catch-all below, which must stay last.
     core.modules['agents']=SimpleNamespace(settings=lambda:config.config.builtin_mcp,
         agents=lambda:[*config.config.agents,manager.agent(TEMP_AGENT)],
+        groups=agents.groups,add_groups=agents.add_groups,
         sessions=lambda:list(index.sessions.values()),search=agent_search,running=manager.running,
         models=lambda:list(dict.fromkeys(MODELS+config.config.defaults.custom_models)),efforts=EFFORTS,
         reconfigure=manager.reconfigure)

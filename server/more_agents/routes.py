@@ -15,12 +15,8 @@ class Title(BaseModel):
 
 
 class Reorder(BaseModel):
-    ids: list[str]
-
-
-class Groups(BaseModel):
-    groups: list[str]
-    renames: dict[str, str] = Field(default_factory=dict)
+    ids: list[str] | None = None
+    orders: dict[str, int] | None = None
 
 
 class Command(BaseModel):
@@ -148,14 +144,8 @@ def router(core, manager):
 
     @api.post('/api/more-agents/agents/reorder')
     async def reorder(body: Reorder):
-        manager.reorder(body.ids)
+        manager.reorder(ids=body.ids, orders=body.orders)
         return {'ok': True}
-
-    @api.get('/api/more-agents/groups')
-    async def groups(): return {'groups': manager.config.data.groups}
-
-    @api.put('/api/more-agents/groups')
-    async def set_groups(body: Groups): return {'groups': manager.set_groups(body.groups, body.renames)}
 
     @api.get('/api/more-agents/settings')
     async def settings(): return manager.config.data.server.model_dump()
@@ -204,6 +194,14 @@ def router(core, manager):
     @api.post('/api/more-agents/agents/{aid}/test')
     async def test_agent(aid: str):
         return await manager.test(aid)
+
+    @api.get('/api/more-agents/agents/{aid}/options')
+    async def agent_options(aid: str):
+        return manager.options(aid)
+
+    @api.post('/api/more-agents/agents/{aid}/options/refresh')
+    async def refresh_agent_options(aid: str):
+        return await manager.refresh_options(aid)
 
     @api.get('/api/more-agents/agents/{aid}/sessions')
     async def sessions(aid: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=0, ge=0)):

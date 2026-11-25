@@ -11,6 +11,8 @@ def test_crud_reorder_md(logged,tmp_path):
     assert logged.patch(f'/api/agents/{aid}',json={'id':'other'}).status_code==400
     assert logged.post('/api/agents/reorder',json={'ids':[aid,'claude']}).status_code==200
     assert logged.get('/api/agents').json()[0]['id']==aid
+    assert logged.post('/api/agents/reorder',json={'orders':{'claude':1,aid:3}}).status_code==200
+    assert [a['id'] for a in logged.get('/api/agents').json()]==['claude',aid]
     assert logged.put(f'/api/agents/{aid}/claude-md',json={'content':'inherit'}).json()['path']==str(cwd/'CLAUDE.md')
     logged.patch(f'/api/agents/{aid}',json={'claude_md':'custom'})
     assert logged.put(f'/api/agents/{aid}/claude-md',json={'content':'custom'}).json()['path'].endswith(f'agents/profiles/{aid}/CLAUDE.md')
@@ -46,12 +48,27 @@ def test_groups(logged,tmp_path):
     assert logged.patch('/api/agents/claude',json={'group':'Nope'}).status_code==422
     assert logged.patch('/api/agents/claude',json={'group':'Work'}).json()['group']=='Work'
     aid=logged.post('/api/agents',json={'name':'G','cwd':str(tmp_path),'group':'Home'}).json()['id']
+    more=logged.post('/api/more-agents/agents',json={'kind':'acp','name':'Remote','host':'127.0.0.1','port':9000,'group':'Work'}).json()
+    assert more['group']=='Work'
     logged.put('/api/groups',json={'groups':['Job'],'renames':{'Work':'Job'}})
     agents={a['id']:a['group'] for a in logged.get('/api/agents').json()}
     assert agents=={'claude':'Job',aid:''}
+    assert logged.get(f'/api/more-agents/agents/{more["id"]}').json()['group']=='Job'
+    logged.put('/api/groups',json={'groups':[]})
+    assert logged.get(f'/api/more-agents/agents/{more["id"]}').json()['group']==''
     store=logged.app.state.config
     store.load()
-    assert store.config.groups==['Job']
+    assert store.config.groups==[]
+
+
+def test_more_agents_legacy_groups_migrated(tmp_path):
+    from server.app import create_app
+    cfg_dir = tmp_path / 'config'
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / 'more_agents.toml').write_text('groups = ["Remote", "Lab"]\n\n[server]\nidle_timeout_min = 10\n')
+    app = create_app(tmp_path)
+    assert app.state.agents.groups() == ['Remote', 'Lab']
+    assert 'groups' not in (cfg_dir / 'more_agents.toml').read_text()
 
 def test_create_without_model_override(logged,tmp_path):
     # The new-agent form sends empty model/effort when the model group follows the global defaults.

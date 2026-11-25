@@ -16,7 +16,8 @@ An ACP agent is one `[[agents]]` entry in `data/config/more_agents.toml` with `k
 | `host`, `port` | required | TCP endpoint reachable from the next-agent server. Port 1..65535. |
 | `token` | `''` | Sent as the first line `AUTH <token>\n` when non-empty. Must be a single line. |
 | `cwd` | `'/'` | Default working directory **on the remote machine**. Passed to `session/new` unchanged. |
-| `config_defaults` | `{}` | `{config_id: value}` applied with `session/set_config_option` after each new remote session (not after a successful load). |
+| `config_defaults` | `{}` | `{config_id: value}` applied with `session/set_config_option` after each new remote session (not after a successful load). ACP error responses log a warn notice instead of failing connect. |
+| `mode_default` | `''` | Default mode ID applied with `session/set_mode` after each new remote session when non-empty and different from `currentModeId`. |
 | `id` | derived from name | `^[a-z0-9-]{1,40}$`. Immutable. |
 | `avatar`, `description`, `group`, `order` | see protocol-more-agents.md | UI only. |
 | `reachable` | `false` | When true, other agents can message it through the built-in collab tools (`agent_message` needs an explicit `cwd` for a new session). |

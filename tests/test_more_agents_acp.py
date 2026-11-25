@@ -38,6 +38,9 @@ class Peer:
         self.sessions = set()
         self.serial = 0
         self.load_missing = False
+        self.options = OPTIONS
+        self.modes = MODES
+        self.reject_values = set()
         self.capabilities = {'loadSession': True, 'promptCapabilities': {'image': True, 'embeddedContext': True},
                              'sessionCapabilities': {'list': True}}
 
@@ -114,6 +117,7 @@ class Peer:
         self.handlers.add(task)
         self.writers.add(writer)
         turns = set()
+        current_opts = None
         try:
             line = await reader.readline()
             if line.startswith(b'AUTH '):
@@ -135,7 +139,8 @@ class Peer:
                         self.serial += 1
                         sid = str(self.serial)
                         self.sessions.add(sid)
-                        result = {'sessionId': sid, 'modes': MODES, 'configOptions': OPTIONS}
+                        current_opts = [dict(o) for o in self.options]
+                        result = {'sessionId': sid, 'modes': self.modes, 'configOptions': current_opts}
                     elif method=='session/load':
                         if self.load_missing:
                             await self.write(writer, {'id': message['id'], 'error': {'code': -32602, 'message': 'Unknown session'}})
@@ -143,10 +148,22 @@ class Peer:
                             continue
                         await self.update(writer, params['sessionId'], 'agent_message_chunk', content={'type': 'text', 'text': 'REPLAY MUST NOT APPEAR'})
                         await self.update(writer, params['sessionId'], 'session_info_update', title='Replay title')
-                        result = {'modes': MODES, 'configOptions': OPTIONS}
+                        current_opts = [dict(o) for o in self.options]
+                        result = {'modes': self.modes, 'configOptions': current_opts}
                     elif method=='session/set_config_option':
-                        result = {'configOptions': [{**OPTIONS[0], 'currentValue': params['value']}]}
-                    elif method=='session/set_mode': result = {}
+                        if params['value'] in self.reject_values:
+                            await self.write(writer, {'id': message['id'], 'error': {'code': -32602, 'message': f"Unknown option value {params['value']}"}})
+                            line = await reader.readline()
+                            continue
+                        base = current_opts if current_opts is not None else self.options
+                        current_opts = [{**o, 'currentValue': params['value']} if o['id']==params['configId'] else o for o in base]
+                        result = {'configOptions': current_opts}
+                    elif method=='session/set_mode':
+                        if params['modeId'] in self.reject_values:
+                            await self.write(writer, {'id': message['id'], 'error': {'code': -32602, 'message': f"Unknown mode {params['modeId']}"}})
+                            line = await reader.readline()
+                            continue
+                        result = {}
                     elif method=='malformed-error':
                         await self.write(writer, {'id': message['id'], 'error': {}})
                         line = await reader.readline()
@@ -186,7 +203,12 @@ def make_app(tmp_path):
     paths.prepare()
     auth = Auth(paths, SimpleNamespace(config=SimpleNamespace(server=SimpleNamespace(password_hash='test-hash'))))
     events = []
-    core = Core(paths, auth, auth.require_auth, events.append, lambda: None, version='test', modules={'raw_configs': {}})
+    shared_groups = []
+    def add_groups(names):
+        for g in names:
+            if g not in shared_groups: shared_groups.append(g)
+    core = Core(paths, auth, auth.require_auth, events.append, lambda: None, version='test',
+                modules={'raw_configs': {}, 'agents': SimpleNamespace(groups=lambda: list(shared_groups), add_groups=add_groups, _groups=shared_groups)})
 
     @asynccontextmanager
     async def lifespan(app):
@@ -352,17 +374,21 @@ async def test_rest_config_sessions_uploads_and_auth(acp):
     for body in ({'id': '../bad', 'name': 'Bad', 'host': 'x', 'port': 1}, {'name': 'Bad', 'host': 'x', 'port': 0}, {'name': 'Bad', 'host': 'x', 'port': 1, 'token': 'x\ny'}):
         assert (await c.post('/api/more-agents/agents', json=body)).status_code==422
     assert (await c.patch('/api/more-agents/agents/phone', json={'id': 'new'})).status_code==400
-    assert (await c.put('/api/more-agents/groups', json={'groups': [' Work ', 'Home']})).json()=={'groups': ['Work', 'Home']}
+    acp.core.modules['agents']._groups[:] = ['Work', 'Home']
+    assert (await c.patch('/api/more-agents/agents/phone', json={'group': 'Nope'})).status_code==422
     assert (await c.patch('/api/more-agents/agents/phone', json={'group': 'Work'})).status_code==200
-    await c.put('/api/more-agents/groups', json={'groups': ['Renamed'], 'renames': {'Work': 'Renamed'}})
+    m.sync_groups(['Renamed'], {'Work': 'Renamed'})
     assert m.agent('phone').group=='Renamed'
-    assert (await c.put('/api/more-agents/groups', json={'groups': ['x', 'x']})).status_code==422
+    m.sync_groups([], {})
+    assert m.agent('phone').group==''
     assert (await c.patch('/api/more-agents/settings', json={'idle_timeout_min': 3})).json()=={'idle_timeout_min': 3}
     assert m.config.data.server.idle_timeout_min==3
     assert (await c.patch('/api/more-agents/settings', json={'idle_timeout_min': -1})).status_code==422
     await c.patch('/api/more-agents/settings', json={'idle_timeout_min': 10})
     assert (await c.post('/api/more-agents/agents/reorder', json={'ids': []})).status_code==400
     assert (await c.post('/api/more-agents/agents/reorder', json={'ids': ['phone']})).status_code==200
+    assert (await c.post('/api/more-agents/agents/reorder', json={'orders': {'phone': 5}})).status_code==200
+    assert m.agent('phone').order==5
     tested = (await c.post('/api/more-agents/agents/phone/test')).json()
     assert tested['ok'] and tested['config_options']==OPTIONS and tested['info']['name']=='fake'
     assert not m.store.sessions
@@ -793,3 +819,72 @@ async def test_acp_custom_mcp_servers_and_prompt_injection(acp):
     prompts_sent = [next(b['text'] for b in r['params']['prompt'] if b['type'] == 'text')
                     for r in acp.peer.requests if r['method'] == 'session/prompt']
     assert prompts_sent[2] == '[system]\nGuidance v1\n\nthird'
+
+
+async def test_acp_options_cache_refresh_mode_default_and_stale_defaults(acp):
+    c, m = acp.http, acp.manager
+    # Initially no cached options and no sessions
+    initial = (await c.get('/api/more-agents/agents/phone/options')).json()
+    assert initial == {'config_options': [], 'modes': None, 'updated_at': None}
+
+    # Refresh fetches options & modes from the peer and caches them on disk
+    refreshed = (await c.post('/api/more-agents/agents/phone/options/refresh')).json()
+    assert refreshed['ok'] is True
+    assert refreshed['config_options'] == OPTIONS
+    assert refreshed['modes'] == MODES
+    assert refreshed['updated_at']
+    assert (m.store.options_dir / 'phone.json').exists()
+
+    # Subsequent GET reads cache without hitting the peer
+    req_count = len(acp.peer.requests)
+    cached = (await c.get('/api/more-agents/agents/phone/options')).json()
+    assert cached['config_options'] == OPTIONS and cached['modes'] == MODES
+    assert len(acp.peer.requests) == req_count
+
+    # Peer advertises a newly added model & effort option; refresh picks them up
+    updated_opts = [
+        {'id': 'model', 'name': 'Model', 'category': 'model', 'type': 'select', 'currentValue': 'small',
+         'options': [{'value': 'small', 'name': 'Small'}, {'value': 'large', 'name': 'Large'}, {'value': 'ultra', 'name': 'Ultra'}]},
+        {'id': 'effort', 'name': 'Effort', 'category': 'thought_level', 'type': 'select', 'currentValue': 'medium',
+         'options': [{'value': 'low', 'name': 'Low'}, {'value': 'medium', 'name': 'Medium'}, {'value': 'high', 'name': 'High'}]},
+    ]
+    acp.peer.options = updated_opts
+    refreshed2 = (await c.post('/api/more-agents/agents/phone/options/refresh')).json()
+    assert refreshed2['ok'] is True and refreshed2['config_options'] == updated_opts
+    assert (await c.get('/api/more-agents/agents/phone/options')).json()['config_options'] == updated_opts
+
+    # Configure default config + default mode and verify they apply on a new session
+    assert (await c.patch('/api/more-agents/agents/phone', json={
+        'config_defaults': {'model': 'ultra', 'effort': 'high'},
+        'mode_default': 'auto',
+    })).status_code == 200
+    sid = m.create_session('phone')['id']
+    await m.prepare(sid)
+    view = m.view(sid)
+    assert view['state'] == 'idle'
+    assert {o['id']: o['currentValue'] for o in view['config_options']} == {'model': 'ultra', 'effort': 'high'}
+    assert view['modes']['currentModeId'] == 'auto'
+
+    # If the cache file is missing, GET /options falls back to the newest session's metadata
+    (m.store.options_dir / 'phone.json').unlink()
+    fallback = (await c.get('/api/more-agents/agents/phone/options')).json()
+    assert len(fallback['config_options']) == 2 and fallback['modes']['currentModeId'] == 'auto'
+
+    # Stale/rejected default values warn instead of failing connect
+    acp.peer.reject_values = {'removed-model', 'removed-mode'}
+    assert (await c.patch('/api/more-agents/agents/phone', json={
+        'config_defaults': {'model': 'removed-model'},
+        'mode_default': 'removed-mode',
+    })).status_code == 200
+    sid2 = m.create_session('phone')['id']
+    await m.prepare(sid2)
+    assert m.view(sid2)['state'] == 'idle'
+    notices = [i['text'] for i in m.items(sid2) if i['kind'] == 'notice' and i['level'] == 'warn']
+    assert any('removed-model' in n or 'model' in n for n in notices)
+    assert any('removed-mode' in n for n in notices)
+
+    # Deleting agent cleans up options cache file
+    await c.post('/api/more-agents/agents/phone/options/refresh')
+    assert (m.store.options_dir / 'phone.json').exists()
+    assert (await c.delete('/api/more-agents/agents/phone')).status_code == 200
+    assert not (m.store.options_dir / 'phone.json').exists()

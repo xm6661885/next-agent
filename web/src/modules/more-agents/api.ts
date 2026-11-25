@@ -4,6 +4,8 @@ import { request } from '../../lib/api'
 import type { Attachment, Item } from '../../lib/types'
 
 export interface ConfigOption { id: string; name: string; category?: string; type: 'select'; currentValue: string; options: { value: string; name: string; description?: string }[] }
+export interface AgentModes { currentModeId: string; availableModes: { id: string; name: string; description?: string }[] }
+export interface AgentOptions { config_options: ConfigOption[]; modes: AgentModes | null; updated_at: string | null }
 export interface AgentStatus { running: number; live: number; pending: number; last_session: { id: string; title: string; updated_at: string; preview: string } | null }
 export type AgentKind = 'acp' | 'acp_stdio' | 'codex'
 export interface AgentCapabilities { images: boolean; steer: boolean; modes: boolean; local_cwd: boolean }
@@ -19,12 +21,14 @@ export type BuiltinMcpOverrides = Partial<Record<'enabled' | 'history' | 'collab
 export interface AcpAgent extends BaseAgent {
   kind: 'acp'; host: string; port: number; token: string
   config_defaults: Record<string, string>
+  mode_default?: string
   mcp_servers?: Record<string, any>
   builtin_mcp?: BuiltinMcpOverrides
 }
 export interface AcpStdioAgent extends BaseAgent {
   kind: 'acp_stdio'; command: string; args: string[]; env: Record<string, string>
   config_defaults: Record<string, string>
+  mode_default?: string
   mcp_servers?: Record<string, any>
   builtin_mcp?: BuiltinMcpOverrides
 }
@@ -60,12 +64,13 @@ export const moreAgentsApi = {
   create: (a: Partial<MoreAgent> & { kind: AgentKind; name: string }) => post<MoreAgent>('/api/more-agents/agents', a),
   update: (id: string, a: Partial<MoreAgent>) => request<MoreAgent>('PATCH', `/api/more-agents/agents/${enc(id)}`, a),
   remove: (id: string) => request<{ ok: boolean }>('DELETE', `/api/more-agents/agents/${enc(id)}`),
-  reorder: (ids: string[]) => post<{ ok: boolean }>('/api/more-agents/agents/reorder', { ids }),
+  reorder: (idsOrOrders: string[] | Record<string, number>) =>
+    post<{ ok: boolean }>('/api/more-agents/agents/reorder', Array.isArray(idsOrOrders) ? { ids: idsOrOrders } : { orders: idsOrOrders }),
   settings: () => get<{ idle_timeout_min: number }>('/api/more-agents/settings'),
   setSettings: (s: { idle_timeout_min: number }) => request<{ idle_timeout_min: number }>('PATCH', '/api/more-agents/settings', s),
-  groups: () => get<{ groups: string[] }>('/api/more-agents/groups'),
-  setGroups: (groups: string[], renames?: Record<string, string>) => request<{ groups: string[] }>('PUT', '/api/more-agents/groups', { groups, renames }),
-  test: (id: string) => post<{ ok: boolean; info?: AcpAgent['info']; config_options?: ConfigOption[]; models?: Model[]; error?: string }>(`/api/more-agents/agents/${enc(id)}/test`),
+  test: (id: string) => post<{ ok: boolean; info?: AcpAgent['info']; config_options?: ConfigOption[]; modes?: AgentModes | null; updated_at?: string | null; models?: Model[]; error?: string }>(`/api/more-agents/agents/${enc(id)}/test`),
+  options: (id: string) => get<AgentOptions>(`/api/more-agents/agents/${enc(id)}/options`),
+  refreshOptions: (id: string) => post<{ ok: boolean; info?: AcpAgent['info']; config_options?: ConfigOption[]; modes?: AgentModes | null; updated_at?: string | null; error?: string }>(`/api/more-agents/agents/${enc(id)}/options/refresh`),
   models: (id: string) => get<Model[]>(`/api/more-agents/agents/${enc(id)}/models`),
   avatarUrl: (a: Pick<MoreAgent, 'id' | 'avatar' | 'order'>) => `/api/more-agents/agents/${enc(a.id)}/avatar?v=${enc(a.avatar)}-${a.order}`,
   uploadAvatar: (id: string, f: File) => { const fd = new FormData(); fd.append('file', f); return request<MoreAgent>('POST', `/api/more-agents/agents/${enc(id)}/avatar`, fd) },

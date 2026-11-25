@@ -62,7 +62,8 @@ export const api = {
   deleteAgent: (id: string) => del<{ ok: boolean }>(`/api/agents/${enc(id)}`),
   groups: () => get<{ groups: string[] }>('/api/groups'),
   setGroups: (groups: string[], renames?: Record<string, string>) => put<{ groups: string[] }>('/api/groups', { groups, renames }),
-  reorderAgents: (ids: string[]) => post<{ ok: boolean }>('/api/agents/reorder', { ids }),
+  reorderAgents: (idsOrOrders: string[] | Record<string, number>) =>
+    post<{ ok: boolean }>('/api/agents/reorder', Array.isArray(idsOrOrders) ? { ids: idsOrOrders } : { orders: idsOrOrders }),
   getClaudeMd: (id: string) => get<{ content: string; path: string; exists: boolean }>(`/api/agents/${enc(id)}/claude-md`),
   putClaudeMd: (id: string, content: string) =>
     put<{ content: string; path: string; exists: boolean }>(`/api/agents/${enc(id)}/claude-md`, { content }),

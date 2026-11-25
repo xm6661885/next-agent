@@ -38,7 +38,12 @@ class AcpAdapter:
             modes = values.get('modes') or self.runtime.session.get('modes')
             if mode_opt and modes and mode_opt.get('currentValue') and modes.get('currentModeId') != mode_opt['currentValue']:
                 values['modes'] = {**modes, 'currentModeId': mode_opt['currentValue']}
-        if values: self.runtime.session_changed(**values)
+        if values:
+            self.runtime.session_changed(**values)
+            cache = {}
+            if 'configOptions' in result: cache['config_options'] = values['config_options']
+            if 'modes' in result: cache['modes'] = values['modes']
+            if cache: self.runtime.manager.store.save_options(self.runtime.session['agent_id'], **cache)
 
     async def connect(self):
         r = self.runtime
@@ -73,7 +78,14 @@ class AcpAdapter:
             r.injected_prompt = r.system_prompt()
         self.options(result)
         if not loaded:
-            for key, value in agent.config_defaults.items(): await self.set_option(key, value)
+            for key, value in agent.config_defaults.items():
+                try: await self.set_option(key, value)
+                except AcpError as exc: r.items.notice('warn', f'Default setting "{key}" failed: {exc}')
+            if agent.mode_default:
+                modes = r.session.get('modes') or {}
+                if modes.get('currentModeId') != agent.mode_default:
+                    try: await self.set_mode(agent.mode_default)
+                    except AcpError as exc: r.items.notice('warn', f'Default mode "{agent.mode_default}" failed: {exc}')
         else:
             current_opts = {o['id']: o for o in (r.session.get('config_options') or [])}
             for key, value in prev_options.items():
@@ -189,6 +201,8 @@ class AcpKind:
     def __init__(self, manager): self.manager = manager
     def adapter(self, runtime): return AcpAdapter(runtime)
     async def models(self, agent): return []
+    def options(self, agent): return self.manager.store.load_options(agent.id)
+    async def refresh_options(self, agent): return await self.test(agent)
     async def shutdown(self): pass
     async def test(self, agent):
         connection = AcpConnection()
@@ -199,8 +213,9 @@ class AcpKind:
                 self.manager.info[agent.id] = connection.info
                 self.manager.changed_event()
                 result = await connection.request('session/new', {'cwd': agent.cwd, 'mcpServers': []})
-                return dict(ok=True, info=connection.info, config_options=result.get('configOptions', []))
-        except Exception as exc: return dict(ok=False, info=connection.info, config_options=[], error=str(exc) or 'Connection test timed out')
+                saved = self.manager.store.save_options(agent.id, config_options=result.get('configOptions', []), modes=result.get('modes'))
+                return dict(ok=True, info=connection.info, config_options=saved['config_options'], modes=saved['modes'], updated_at=saved['updated_at'])
+        except Exception as exc: return dict(ok=False, info=connection.info, config_options=[], modes=None, error=str(exc) or 'Connection test timed out')
         finally: await connection.close()
 
 
@@ -209,6 +224,8 @@ class AcpStdioKind:
     def __init__(self, manager): self.manager = manager
     def adapter(self, runtime): return AcpAdapter(runtime)
     async def models(self, agent): return []
+    def options(self, agent): return self.manager.store.load_options(agent.id)
+    async def refresh_options(self, agent): return await self.test(agent)
     async def shutdown(self): pass
     async def test(self, agent):
         connection = AcpConnection()
@@ -221,6 +238,7 @@ class AcpStdioKind:
                 self.manager.info[agent.id] = connection.info
                 self.manager.changed_event()
                 result = await connection.request('session/new', {'cwd': cwd, 'mcpServers': []})
-                return dict(ok=True, info=connection.info, config_options=result.get('configOptions', []))
-        except Exception as exc: return dict(ok=False, info=connection.info, config_options=[], error=str(exc) or 'Connection test timed out')
+                saved = self.manager.store.save_options(agent.id, config_options=result.get('configOptions', []), modes=result.get('modes'))
+                return dict(ok=True, info=connection.info, config_options=saved['config_options'], modes=saved['modes'], updated_at=saved['updated_at'])
+        except Exception as exc: return dict(ok=False, info=connection.info, config_options=[], modes=None, error=str(exc) or 'Connection test timed out')
         finally: await connection.close()
