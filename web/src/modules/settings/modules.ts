@@ -3,7 +3,7 @@
 // Kept apart from registry.tsx so the settings frame can read module titles without importing every section component.
 
 import type { JSX } from 'preact'
-import { IconAgents, IconAutomation, IconChannel, IconChat, IconLayers, IconSettings } from '../../components/icons'
+import { IconAgents, IconAutomation, IconBrain, IconChannel, IconChat, IconLayers, IconSettings } from '../../components/icons'
 import { IconSparkle } from '../../components/icons-apps'
 
 export type Icon = (p: JSX.SVGAttributes<SVGSVGElement>) => JSX.Element
@@ -12,6 +12,7 @@ export interface SettingsModule { key: string; title: string; hint: string; icon
 export const MODULES: SettingsModule[] = [
   { key: 'chat', title: 'Chat', hint: 'Model providers, defaults, titles, files and memory, MCP servers', icon: IconChat },
   { key: 'agents', title: 'Agents', hint: 'Claude Code CLI, defaults, models, built-in tools, ACP', icon: IconAgents },
+  { key: 'recall', title: 'Semantic recall', hint: 'Embedding API, retrieval thresholds, chunking', icon: IconBrain, direct: 'recall' },
   { key: 'channels', title: 'Channels', hint: 'Telegram bots that talk to an agent or assistant', icon: IconChannel, direct: 'channels' },
   { key: 'automations', title: 'Automations', hint: 'Scripts directory, interpreters, webhook secret', icon: IconAutomation, direct: 'automations' },
   { key: 'workflow', title: 'Workflow', hint: 'Run history, plugins, environment', icon: IconLayers, direct: 'workflow' },

@@ -3,7 +3,8 @@ import json
 import re
 from pathlib import Path
 from .transcript import transcript_path, session_messages, subagent_messages
-from .items import system_prompt_notice, task_notification, task_notice, item, user_text, normalize_result, is_synthetic_user
+from .items import system_prompt_notice, task_notification, task_notice, item, user_text, user_text_with_recall, normalize_result, is_synthetic_user
+from ....recall.service import strip_block
 
 
 def transcript_parent(sdk_id, cwd, uuid):
@@ -43,8 +44,9 @@ def convert(messages, uploads=None):
                         t['result']=normalize_result(block)
             elif (note := task_notification(content)) is not None: out.append(task_notice(None,note))
             elif not is_synthetic_user(content):
-                text, attachments = user_text(content,uploads)
-                out.append(item('user',text=text,attachments=attachments,uuid=message.uuid,pending=False,client_id=None))
+                text, attachments, recall = user_text_with_recall(content,uploads)
+                extra = {'recall': recall} if recall else {}
+                out.append(item('user',text=text,attachments=attachments,uuid=message.uuid,pending=False,client_id=None,**extra))
         elif message.type=='assistant' and isinstance(content,list):
             for block in content:
                 if not isinstance(block,dict): continue
@@ -93,8 +95,9 @@ def load_items(session, agent, uploads=None):
             elif (notice := system_prompt_notice(content)):
                 converted.append(item('notice',parent,level='info',text=notice))
             elif not is_synthetic_user(content):
-                text, attachments = user_text(content,uploads)
-                converted.append(item('user',parent,text=text,attachments=attachments,uuid=message.uuid,pending=False,client_id=None))
+                text, attachments, recall = user_text_with_recall(content,uploads)
+                extra = {'recall': recall} if recall else {}
+                converted.append(item('user',parent,text=text,attachments=attachments,uuid=message.uuid,pending=False,client_id=None,**extra))
         elif message.type=='assistant' and isinstance(content,list):
             for block in content:
                 if not isinstance(block,dict): continue
@@ -130,9 +133,17 @@ def _texts(entry):
     """User and assistant prose from one transcript line (tool calls and results are skipped)."""
     if entry.get('type') not in ('user','assistant'): return []
     content=(entry.get('message') or {}).get('content')
-    if isinstance(content,str): return [] if is_synthetic_user(content) else [content]
+    if isinstance(content,str):
+        if is_synthetic_user(content): return []
+        cleaned, _ = strip_block(content)
+        return [cleaned] if cleaned else []
     if not isinstance(content,list): return []
-    return [b.get('text','') for b in content if isinstance(b,dict) and b.get('type')=='text']
+    out = []
+    for b in content:
+        if isinstance(b,dict) and b.get('type')=='text':
+            cleaned, _ = strip_block(b.get('text',''))
+            if cleaned: out.append(cleaned)
+    return out
 
 def _snippet(text,pos,size,width=120):
     start=max(0,pos-width//3)

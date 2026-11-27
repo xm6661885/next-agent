@@ -16,7 +16,8 @@ Your persistent cross-session memory lives in `{memory_dir}`.
 - Put deeper notes in topic or journal Markdown files under `{memory_dir}/` (e.g. `topics/*.md`, `journal/YYYY-MM-DD.md`) and read them on demand with your file tools.
 - Only save non-regenerable knowledge — things that aren't directly visible from files, code, or terminal output. Include why a rule holds and any pitfalls, and mark whether a fact is verified or inferred. Never store secrets.
 - When uncertain about past events, verify against past transcripts (`history_search` / `history_read` if available) rather than trusting stale notes.
-- Edit `{memory_dir}/*.md` directly using your normal file tools whenever you learn something durable or need to correct an outdated memory.'''
+- Edit `{memory_dir}/*.md` directly using your normal file tools whenever you learn something durable or need to correct an outdated memory.
+- Ignore `.recall.db`; it is a derived search index maintained by the server.'''
 
 DEFAULT_DREAM_PROMPT = '''Review recent conversations and consolidate your workspace memory in `{memory_dir}`:
 1. Inspect recent sessions (use `history_list` / `history_read` if available, or check what changed since the last consolidation). If nothing new is worth updating, reply briefly and finish.
@@ -118,6 +119,11 @@ def delete(rel: str):
 def workspace_root(cwd: str) -> Path:
     """<cwd>/memory resolved cleanly."""
     return Path(os.path.realpath(os.path.expanduser(cwd))) / 'memory'
+
+
+def recall_db_path(mem_dir: Path) -> Path:
+    """Path to the derived semantic recall SQLite index inside <cwd>/memory/."""
+    return Path(mem_dir) / '.recall.db'
 
 
 def claude_memory_root(cwd: str) -> Path | None:

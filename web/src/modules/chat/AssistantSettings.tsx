@@ -6,12 +6,14 @@ import { chatVersion, toast, toastError } from '../../lib/store'
 import { back, navigate } from '../../lib/router'
 import { CRAB_COLORS, Crab } from '../../components/crab'
 import { BackButton, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
-import { IconTrash } from '../../components/icons'
+import { IconRefresh, IconTrash } from '../../components/icons'
+import { relTime } from '../../lib/util'
 import { ChannelsBlock } from '../channels/ChannelsBlock'
 import { DEFAULT_ASSISTANT, EFFORTS, chatApi, modelLabel, type Assistant, type ChatConfig, type ChatMeta } from './api'
+import type { RecallStatus } from '../../lib/types'
 import { AssistantAvatar } from './chat/Chat'
 
-const BLANK: Partial<Assistant> = { name: '', avatar: 'crab:pink', description: '', model: '', effort: '', system_prompt: '', temperature: -1, mcp: [], files: true, memory: false }
+const BLANK: Partial<Assistant> = { name: '', avatar: 'crab:pink', description: '', model: '', effort: '', system_prompt: '', temperature: -1, mcp: [], files: true, memory: false, recall: false }
 
 export function AssistantSettings({ assistantId }: { assistantId?: string }) {
   const isNew = !assistantId
@@ -21,14 +23,29 @@ export function AssistantSettings({ assistantId }: { assistantId?: string }) {
   const [orig, setOrig] = useState('')
   const [meta, setMeta] = useState<ChatMeta | null>(null)
   const [cfg, setCfg] = useState<ChatConfig | null>(null)
+  const [recallStatus, setRecallStatus] = useState<RecallStatus | null>(null)
+  const [rebuilding, setRebuilding] = useState(false)
   const [saving, setSaving] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (!isNew) chatApi.assistant(assistantId!).then((x) => { setA(x); setOrig(JSON.stringify(x)) }).catch(toastError)
+    if (!isNew) {
+      chatApi.assistant(assistantId!).then((x) => { setA(x); setOrig(JSON.stringify(x)) }).catch(toastError)
+      chatApi.assistantRecall(assistantId!).then(setRecallStatus).catch(() => setRecallStatus(null))
+    }
     chatApi.meta().then(setMeta).catch(() => {})
     chatApi.config().then(setCfg).catch(() => {})
   }, [assistantId])
+
+  const rebuildRecall = async () => {
+    if (!assistantId) return
+    setRebuilding(true)
+    try {
+      const r = await chatApi.rebuildAssistantRecall(assistantId)
+      toast(`Indexed ${r.chunks} chunks`)
+      chatApi.assistantRecall(assistantId).then(setRecallStatus).catch(() => {})
+    } catch (e) { toastError(e) } finally { setRebuilding(false) }
+  }
 
   if (!a) return (
     <div class="page">
@@ -139,6 +156,28 @@ export function AssistantSettings({ assistantId }: { assistantId?: string }) {
               <Switch on={a.files !== false} onChange={(v) => set('files', v)} label="Files" /></div>
             <div class="row"><span class="label">Memory<span class="hint">Remembers facts and preferences across chats{cfg && !cfg.memory.enabled ? '. Turned off globally in Settings, Chat' : ''}</span></span>
               <Switch on={!!a.memory} onChange={(v) => set('memory', v)} label="Memory" /></div>
+            {!!a.memory && (
+              <>
+                <div class="row"><span class="label">Semantic recall<span class="hint">
+                  {cfg && !cfg.recall?.enabled
+                    ? 'Turned off globally in Settings > Semantic recall.'
+                    : 'Retrieve relevant memories per turn once entries exceed 30.'}
+                </span></span>
+                  <Switch on={!!a.recall} disabled={!!(cfg && !cfg.recall?.enabled)} onChange={(v) => set('recall', v)} label="Semantic recall" /></div>
+                {!isNew && recallStatus && (
+                  <div class="mem-dream-actions">
+                    <span class="fhint" style={{ margin: 0, flex: 1 }}>
+                      {recallStatus.chunks > 0
+                        ? `${recallStatus.chunks} chunk${recallStatus.chunks === 1 ? '' : 's'}${recallStatus.updated_at ? ` · updated ${relTime(recallStatus.updated_at)}` : ''}`
+                        : 'Not indexed yet'}
+                    </span>
+                    <button type="button" class="btn small" disabled={rebuilding} onClick={rebuildRecall}>
+                      {rebuilding ? <span class="spinner" /> : <IconRefresh width={14} height={14} />} Rebuild index
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
           {(meta?.mcp_servers.length || 0) > 0 && <>

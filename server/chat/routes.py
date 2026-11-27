@@ -18,6 +18,7 @@ class ConfigPatch(BaseModel):
     titles: dict = Field(default_factory=dict)
     files: dict = Field(default_factory=dict)
     memory: dict = Field(default_factory=dict)
+    recall: dict = Field(default_factory=dict)
     providers: list[Provider] = Field(default_factory=list)
     mcp_servers: dict[str, McpServer] = Field(default_factory=dict)
 
@@ -292,6 +293,56 @@ def router(core, manager):
         manager.resources.save_memories(aid, [])
         manager.memory_changed(aid)
         return {'ok': True}
+
+    @api.get('/api/chat/assistants/{aid}/recall')
+    async def assistant_recall_status(aid: str):
+        assistant = manager.assistant(aid)
+        db = manager.resources.recall_db_path(aid)
+        svc = getattr(core, 'recall', None)
+        stats = await asyncio.to_thread(svc.stats, db) if svc else {
+            'chunks': 0, 'files': 0, 'model': '', 'dim': 0, 'updated_at': None,
+        }
+        return {
+            'enabled': bool(assistant.recall),
+            'global_enabled': bool(manager.config.data.recall.enabled),
+            'effective': manager.recall_effective(aid),
+            'db': str(db),
+            **stats,
+        }
+
+    @api.post('/api/chat/assistants/{aid}/recall/rebuild')
+    async def assistant_recall_rebuild(aid: str):
+        manager.assistant(aid)
+        svc = getattr(core, 'recall', None)
+        if not svc:
+            raise HTTPException(503, 'Recall module is unavailable')
+        db = manager.resources.recall_db_path(aid)
+        mems = manager.resources.memories(aid)
+        try:
+            stats = await svc.sync_entries(db, mems, force=True, strict=True)
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return {'ok': True, **stats}
+
+    @api.post('/api/chat/assistants/{aid}/recall/search')
+    async def assistant_recall_search(aid: str, body: dict):
+        manager.assistant(aid)
+        svc = getattr(core, 'recall', None)
+        if not svc:
+            raise HTTPException(503, 'Recall module is unavailable')
+        query = str((body or {}).get('query') or '').strip() if isinstance(body, dict) else ''
+        if not query:
+            raise HTTPException(422, 'query is required')
+        k = body.get('k')
+        if k is not None:
+            if not isinstance(k, int) or isinstance(k, bool) or not 1 <= k <= 50:
+                raise HTTPException(422, 'k must be an integer between 1 and 50')
+        db = manager.resources.recall_db_path(aid)
+        mems = manager.resources.memories(aid)
+        try:
+            return await svc.search_entries(db, mems, query, k=k, min_score=0.0, sync=True)
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
 
     @api.get('/api/chat/assistants/{aid}/sessions')
     async def sessions(aid: str): return manager.sessions(aid)

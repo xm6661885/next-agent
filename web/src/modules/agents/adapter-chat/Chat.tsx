@@ -15,6 +15,7 @@ import type { Agent, Attachment, ConfigOption, Item, TextItem, ThinkingItem, Use
 import { AdapterConn } from './conn'
 import { Composer } from './Composer'
 import { PermissionCard, QuestionCard } from './cards'
+import { RecallBlock } from './RecallBlock'
 import { ToolCard, type AcpToolItem } from './tools'
 import { mathVersion, renderMarkdown, renderStreaming } from './markdown'
 import { clearFade, fadeTail, makeFollower, newFade, unwrapFade } from './fade'
@@ -431,6 +432,7 @@ function UserBubble({ it, onMenu }: { it: UserItem; onMenu: (u: UserItem) => voi
   return (
     <div class={`msg-user ${it.pending ? 'pending' : ''}`}>
       {steered && <div class="msg-label">Steered</div>}
+      <RecallBlock recall={it.recall} />
       {images.length > 0 && (
         <div class="msg-images">
           {images.map((a, i) => (

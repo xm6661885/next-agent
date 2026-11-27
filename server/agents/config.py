@@ -192,6 +192,7 @@ class ClaudeSettings(BaseModel):
     setting_sources: list[str] = Field(default_factory=lambda: ['user', 'project', 'local'])
     tools: list[str] = Field(default_factory=lambda: ['*'])
     memory_mode: Literal['off', 'claude', 'workspace'] = 'claude'
+    recall: StrictBool = False
     allowed_tools: list[str] = Field(default_factory=list)
     disallowed_tools: list[str] = Field(default_factory=list)
     add_dirs: list[str] = Field(default_factory=list)
@@ -307,6 +308,7 @@ class AntigravityAgent(AgentCommon):
     add_dirs: list[str] = Field(default_factory=list)
     system_prompt: str = ''
     memory_mode: Literal['off', 'workspace'] = 'off'
+    recall: StrictBool = False
     config_defaults: dict[str, str | bool] = Field(default_factory=dict)
     mode_default: str = ''
     mcp_servers: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -353,6 +355,7 @@ class AcpStdioAgent(AgentCommon):
     add_dirs: list[str] = Field(default_factory=list)
     system_prompt: str = ''
     memory_mode: Literal['off', 'workspace'] = 'off'
+    recall: StrictBool = False
     config_defaults: dict[str, str | bool] = Field(default_factory=dict)
     mode_default: str = ''
     mcp_servers: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -378,6 +381,7 @@ class CodexAgent(AgentCommon):
     mode: Literal['full-access', 'auto', 'read-only'] = 'full-access'
     instructions: str = ''
     memory_mode: Literal['off', 'workspace'] = 'off'
+    recall: StrictBool = False
     builtin_tools: StrictBool = False
 
     @field_validator('env')

@@ -126,6 +126,7 @@ export interface Agent {
   setting_sources: string[]
   tools: string[]
   memory_mode?: MemoryMode
+  recall?: boolean
   allowed_tools: string[]
   disallowed_tools: string[]
   add_dirs: string[]
@@ -252,6 +253,18 @@ interface ItemBase {
   parent_tool_use_id?: string | null
 }
 
+export interface RecallHit {
+  ref: string
+  title: string
+  score: number
+  text: string
+}
+
+export interface RecallMeta {
+  hits: RecallHit[]
+  ms: number
+}
+
 export interface UserItem extends ItemBase {
   kind: 'user'
   text: string
@@ -262,6 +275,7 @@ export interface UserItem extends ItemBase {
   cancelled?: boolean
   steered?: boolean
   client_id?: string
+  recall?: RecallMeta
 }
 
 export interface TextItem extends ItemBase {
@@ -410,6 +424,47 @@ export interface MemorySettingsConfig {
   dream_cron: string
 }
 
+export interface ModuleRecallConfig {
+  enabled: boolean
+  top_k: number | null
+  min_score: number | null
+  max_chars: number | null
+}
+
+export interface RecallConfig {
+  api: {
+    url: string
+    has_api_key: boolean
+    model: string
+    dimensions: number
+    timeout: number
+    batch: number
+  }
+  retrieval: {
+    top_k: number
+    min_score: number
+    max_chars: number
+    min_query_chars: number
+    dedupe_session: boolean
+  }
+  chunk: {
+    size: number
+    overlap: number
+  }
+}
+
+export interface RecallStatus {
+  enabled: boolean
+  global_enabled: boolean
+  effective: boolean
+  db: string
+  chunks: number
+  files: number
+  model: string
+  dim: number
+  updated_at: number | null
+}
+
 export interface ConfigForm {
   server: { host: string; port: number; max_concurrent: number; cli_path: string; api_key: string; anthropic_base_url: string; anthropic_api_key: string }
   defaults: Defaults
@@ -423,6 +478,7 @@ export interface ConfigForm {
   titles: { enabled: boolean; base_url: string; api_key: string; model: string; prompt: string }
   default_title_prompt: string
   memory: MemorySettingsConfig
+  recall: ModuleRecallConfig
   default_memory_prompt: string
   default_dream_prompt: string
 }

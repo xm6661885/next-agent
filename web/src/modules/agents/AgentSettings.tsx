@@ -6,10 +6,11 @@ import { agents, meta, toast, toastError } from '../../lib/store'
 import { TEMP_AGENT, back, navigate } from '../../lib/router'
 import { Avatar, CRAB_COLORS, Crab } from '../../components/crab'
 import { BackButton, Segmented, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
-import { IconBrain, IconChevronDown, IconTrash } from '../../components/icons'
+import { IconBrain, IconChevronDown, IconRefresh, IconTrash } from '../../components/icons'
+import { relTime } from '../../lib/util'
 import { FileOutputFields, GenUIFields, IdleFields, ModelFields, OverrideCard, PermissionFields, SystemPromptFields } from '../../components/SettingGroups'
 import { ChannelsBlock } from '../channels/ChannelsBlock'
-import type { Agent, ConfigForm, Effective, OverrideGroup } from '../../lib/types'
+import type { Agent, ConfigForm, Effective, OverrideGroup, RecallStatus } from '../../lib/types'
 
 const GROUP_FIELDS: Record<OverrideGroup, (keyof Effective)[]> = {
   model: ['model', 'effort', 'fallback_model', 'thinking', 'thinking_budget'], permissions: ['permission_mode'], system_prompt: ['system_prompt_mode', 'system_prompt'],
@@ -19,7 +20,7 @@ const GROUP_FIELDS: Record<OverrideGroup, (keyof Effective)[]> = {
 const BLANK: Partial<Agent> = {
   kind: 'claude', name: '', avatar: 'crab:pink', description: '', group: '', cwd: '', model: '', fallback_model: '', effort: '',
   thinking: 'adaptive', thinking_budget: 8000, permission_mode: 'bypassPermissions', system_prompt_mode: 'preset', system_prompt: '',
-  claude_md: 'inherit', setting_sources: ['user', 'project', 'local'], tools: ['*'], memory_mode: 'claude', allowed_tools: [], disallowed_tools: [],
+  claude_md: 'inherit', setting_sources: ['user', 'project', 'local'], tools: ['*'], memory_mode: 'claude', recall: false, allowed_tools: [], disallowed_tools: [],
   add_dirs: [], max_turns: 0, max_budget_usd: 0, env: {}, mcp_servers: {}, agents: {}, enable_file_checkpointing: true,
   file_output: true, file_output_prompt: '', genui: true, genui_prompt: '', genui_widgets: {}, idle_mode: 'timer', idle_timeout_min: 10, adaptive_keep: 1,
   override_groups: [], extra_args: {}, builtin_mcp: {}, reachable: false, timestamp: false,
@@ -66,7 +67,24 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
   }, [a?.claude_md])
 
   const [form, setForm] = useState<ConfigForm | null>(null)
+  const [recallStatus, setRecallStatus] = useState<RecallStatus | null>(null)
+  const [rebuilding, setRebuilding] = useState(false)
   useEffect(() => { api.config().then(setForm).catch(() => {}) }, [])
+  useEffect(() => {
+    if (!isNew && !isTemp && agentId) {
+      api.agentRecall(agentId).then(setRecallStatus).catch(() => setRecallStatus(null))
+    }
+  }, [agentId, a?.memory_mode])
+
+  const rebuildRecall = async () => {
+    if (!agentId) return
+    setRebuilding(true)
+    try {
+      const r = await api.rebuildAgentRecall(agentId)
+      toast(`Indexed ${r.chunks} chunks`)
+      api.agentRecall(agentId).then(setRecallStatus).catch(() => {})
+    } catch (e) { toastError(e) } finally { setRebuilding(false) }
+  }
 
   if (!a) {
     return (
@@ -260,6 +278,33 @@ export function AgentSettings({ agentId }: { agentId?: string }) {
                     : 'Memory is off (sets CLAUDE_CODE_DISABLE_AUTO_MEMORY=1).'}
               </span>
             </div>
+            {!isTemp && (a.memory_mode || 'claude') === 'workspace' && (
+              <>
+                <div class="row">
+                  <span class="label">
+                    Semantic recall
+                    <span class="hint">
+                      {form && !form.recall?.enabled
+                        ? 'Turned off globally in Settings > Semantic recall.'
+                        : 'Retrieve related memory chunks before each turn.'}
+                    </span>
+                  </span>
+                  <Switch on={!!a.recall} disabled={!!(form && !form.recall?.enabled)} onChange={(v) => set('recall', v)} label="Semantic recall" />
+                </div>
+                {!isNew && recallStatus && (
+                  <div class="mem-dream-actions">
+                    <span class="fhint" style={{ margin: 0, flex: 1 }}>
+                      {recallStatus.chunks > 0
+                        ? `${recallStatus.chunks} chunk${recallStatus.chunks === 1 ? '' : 's'} · ${recallStatus.files} file${recallStatus.files === 1 ? '' : 's'}${recallStatus.updated_at ? ` · updated ${relTime(recallStatus.updated_at)}` : ''}`
+                        : 'Not indexed yet'}
+                    </span>
+                    <button type="button" class="btn small" disabled={rebuilding} onClick={rebuildRecall}>
+                      {rebuilding ? <span class="spinner" /> : <IconRefresh width={14} height={14} />} Rebuild index
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
             {!isNew && !isTemp && (a.memory_mode || 'claude') !== 'off' && (
               <button type="button" class="row" onClick={() => navigate({ name: 'agent-memory', agentId: agentId! })}>
                 <IconBrain width={18} height={18} class="dir-icon" />

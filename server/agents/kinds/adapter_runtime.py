@@ -39,6 +39,7 @@ class AdapterSessionRuntime:
         self.steered = []
         self.retry_at, self.retry_delay = None, 1
         self.injected_prompt = ''
+        self.recalled_ids = set()
         self.items = Items(manager.store.load_items(sid), self.item_event)
         recovered = False
         for item in self.items.items:
@@ -220,7 +221,13 @@ class AdapterSessionRuntime:
             self.items.patch(payload['item'], pending=False, queued=False)
             text = payload['text']
             is_cmd = text.lstrip().startswith('/')
-            if self.manager.agent(self.session['agent_id']).timestamp and not is_cmd:
+            agent = self.manager.agent(self.session['agent_id'])
+            if not is_cmd:
+                recalled = await self.manager.recall_for(agent, self.session, payload['text'], seen_ids=self.recalled_ids)
+                if recalled:
+                    self.items.patch(payload['item'], recall={'hits': recalled['hits'], 'ms': recalled['ms']})
+                    text = f"{recalled['block']}\n\n{text}" if text else recalled['block']
+            if agent.timestamp and not is_cmd:
                 text = stamp() + text
             if not is_cmd:
                 extra = self.system_prompt()
@@ -249,6 +256,11 @@ class AdapterSessionRuntime:
                       is_error=bool(error) or reason in ('error', 'disconnected'), error=error)
         self.session_changed(turns=self.session['turns'] + 1, preview=self.items.last_text[:140], unread=not bool(self.viewers))
         self.flush()
+        if self.session.get('origin') == 'wake':
+            try:
+                self.manager.schedule_recall_sync(self.manager.agent(self.session['agent_id']), self.session)
+            except Exception:
+                pass
         self.turn = self.active = None
         self.state_change('idle' if self.adapter.connected else 'offline')
         for waiting in [future, *self.steered]:
@@ -261,10 +273,20 @@ class AdapterSessionRuntime:
             if typ == 'send':
                 if (payload['steer'] and self.active and self.turn and not self.turn.done()
                         and self.state == 'running' and self.kind_obj.capabilities.get('steer')):
-                    try: await self.adapter.steer(payload['text'], payload['attachments'])
+                    steer_text = payload['text']
+                    recalled = None
+                    if not steer_text.lstrip().startswith('/'):
+                        agent = self.manager.agent(self.session['agent_id'])
+                        recalled = await self.manager.recall_for(agent, self.session, steer_text, seen_ids=self.recalled_ids)
+                        if recalled:
+                            steer_text = f"{recalled['block']}\n\n{steer_text}" if steer_text else recalled['block']
+                    try: await self.adapter.steer(steer_text, payload['attachments'])
                     except TurnEnded: pass
                     else:
-                        self.items.patch(payload['item'], pending=False, queued=False, steered=True)
+                        patch_fields = dict(pending=False, queued=False, steered=True)
+                        if recalled:
+                            patch_fields['recall'] = {'hits': recalled['hits'], 'ms': recalled['ms']}
+                        self.items.patch(payload['item'], **patch_fields)
                         self.steered.append(future)
                         return
                 if payload.get('now'):

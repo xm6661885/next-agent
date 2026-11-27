@@ -11,6 +11,7 @@ import { IconBrain, IconCheck, IconChevron, IconChevronDown, IconCopy, IconFork,
 import { ChatConn } from './conn'
 import { Composer } from './Composer'
 import { BtwSheet } from './Btw'
+import { RecallBlock } from './RecallBlock'
 import { TaskTray } from './Tasks'
 import { SubagentPanel, subagentView } from './Subagent'
 import { RemoteTaskPanel, remoteTaskView } from './RemoteTask'
@@ -675,6 +676,7 @@ function UserBubble({ it, onMenu, steering }: { it: UserItem; onMenu: (u: UserIt
   const endPress = () => clearTimeout(press.current.timer)
   return (
     <div class={`msg-user ${it.pending ? 'pending' : ''}`}>
+      <RecallBlock recall={it.recall} />
       {images.length > 0 && (
         <div class="msg-images">
           {images.map((a, i) => (

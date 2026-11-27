@@ -131,6 +131,112 @@
 
 .msg-user.pending .bubble { opacity: 0.72; }
 
+/* ---------- Semantic recall pill & list ---------- */
+.recall-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 100%;
+  gap: 6px;
+}
+
+.recall-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.recall-pill:hover {
+  border-color: var(--pink);
+  color: var(--text-1);
+}
+
+.recall-chev {
+  transition: transform 0.18s ease;
+}
+
+.recall-wrap.open .recall-chev {
+  transform: rotate(180deg);
+}
+
+.recall-list {
+  width: min(100%, 480px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+}
+
+.recall-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.recall-hit:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.recall-hit-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.recall-hit-ref {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recall-hit-score {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--pink) 28%, var(--surface));
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.recall-hit-text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.recall-hit-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .pending-tag {
   font-size: 12px;
   color: var(--text-3);

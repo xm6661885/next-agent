@@ -9,6 +9,7 @@ from uuid import uuid4
 from claude_agent_sdk import (AssistantMessage, UserMessage, SystemMessage, ResultMessage,
                               StreamEvent, TextBlock, ThinkingBlock, ToolUseBlock, ToolResultBlock, RateLimitEvent)
 from ...config import now
+from ....recall.service import strip_block
 
 PATH_LINE = re.compile(r'^The user sent a file: (.+)$')
 log = logging.getLogger(__name__)
@@ -22,15 +23,16 @@ def item(kind, parent=None, **fields):
         value['parent_tool_use_id'] = parent
     return value
 
-def user_text(content, uploads=None):
+def user_text_with_recall(content, uploads=None):
     if isinstance(content, str):
         chunks = [content]
     else:
         chunks = [b.text if isinstance(b, TextBlock) else b.get('text','') for b in content
                   if isinstance(b, TextBlock) or isinstance(b,dict) and b.get('type')=='text']
+    raw_joined, recall = strip_block('\n'.join(chunks))
     paths = []
     lines = []
-    for line in '\n'.join(chunks).splitlines():
+    for line in raw_joined.splitlines():
         match = PATH_LINE.fullmatch(line)
         if match:
             paths.append(match.group(1))
@@ -44,7 +46,12 @@ def user_text(content, uploads=None):
         else:
             attachments.append({'id':'','name':path.rsplit('/',1)[-1],'mime':'application/octet-stream','size':0,
                                 'path':path,'url':'','is_image':False})
-    return '\n'.join(lines).strip(), attachments
+    return '\n'.join(lines).strip(), attachments, recall
+
+
+def user_text(content, uploads=None):
+    text, attachments, _ = user_text_with_recall(content, uploads)
+    return text, attachments
 
 def normalize_result(block):
     content = block.content if hasattr(block,'content') else block.get('content','')
@@ -361,8 +368,9 @@ class ItemBuilder:
                 if self.pending:
                     out.append(self.deliver(self.pending.popleft(),{'pending':False,'uuid':msg.uuid}))
                 else:
-                    text, attachments = user_text(msg.content,self.uploads)
-                    out.append(self.add(item('user',parent,text=text,attachments=attachments,uuid=msg.uuid,pending=False,client_id=None)))
+                    text, attachments, recall = user_text_with_recall(msg.content,self.uploads)
+                    extra = {'recall': recall} if recall else {}
+                    out.append(self.add(item('user',parent,text=text,attachments=attachments,uuid=msg.uuid,pending=False,client_id=None,**extra)))
         elif isinstance(msg, SystemMessage):
             if msg.subtype=='status':
                 status=msg.data.get('status')

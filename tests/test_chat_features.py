@@ -263,14 +263,14 @@ async def test_memory_tools_prompt_order_and_switches(chat):
 async def test_memory_limit(chat):
     m, c = chat.manager, chat.http
     path = '/api/chat/assistants/_default/memory'
-    records = [dict(id=str(i), text='Fact', source='user', created_at='now', updated_at='now') for i in range(199)]
+    records = [dict(id=str(i), text='Fact', source='user', created_at='now', updated_at='now') for i in range(1999)]
     m.resources.save_memories('_default', records)
     assert (await c.post(path, json={'text': 'Last'})).status_code==200
     assert (await c.post(path, json={'text': 'Overflow'})).status_code==409
     m.patch_assistant('_default', {'memory': True})
     local = LocalTools(m, m.create_session('_default')['id'])
     assert (await local.call('memory_add', {'text': 'Overflow'}))['is_error']
-    assert len(m.resources.memories('_default'))==200
+    assert len(m.resources.memories('_default'))==2000
 
 
 async def test_local_tools_in_reply_loop(chat, monkeypatch):

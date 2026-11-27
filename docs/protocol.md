@@ -52,6 +52,7 @@ All JSON. Timestamps are ISO-8601 UTC strings. IDs are strings.
   "setting_sources": ["user", "project", "local"],
   "tools": ["*"],               // ["*"] = all built-in tools, [] = none, else explicit base tool list
   "memory_mode": "claude",      // claude: off | claude | workspace (off/workspace set CLAUDE_CODE_DISABLE_AUTO_MEMORY=1); local adapters: off | workspace
+  "recall": false,              // per-agent semantic recall toggle (effective only with memory_mode == "workspace" and agents.toml [recall].enabled)
   "allowed_tools": [],
   "disallowed_tools": [],
   "add_dirs": [],
@@ -127,7 +128,7 @@ subagent running under that Task tool item).
 
 | kind | fields |
 |---|---|
-| `user` | `text`, `attachments: [Attachment]`, `uuid` (CLI message uuid, used for rewind/fork; null while pending), `pending: bool` (sent but not yet consumed by the CLI, i.e. queued steer), `queued?: true` (sent while a turn was running; clients show it in the queue tray instead of the transcript until `pending` turns false), `cli_uuid` (uuid written to the CLI for cancel), `client_id` |
+| `user` | `text`, `attachments: [Attachment]`, `uuid` (CLI message uuid, used for rewind/fork; null while pending), `pending: bool` (sent but not yet consumed by the CLI, i.e. queued steer), `queued?: true` (sent while a turn was running; clients show it in the queue tray instead of the transcript until `pending` turns false), `cli_uuid` (uuid written to the CLI for cancel), `client_id`, `recall?: {hits: [{ref, title, score, text}], ms}` (optional semantic recall metadata attached when `<recalled_memory>` was injected for the model; see `docs/protocol-recall.md`) |
 | `text` | `text`, `streaming: bool` |
 | `thinking` | `text`, `streaming: bool`, `duration_ms?` (live only: set when the streamed block stops), `started_at?` (live only: server epoch ms when streaming began) |
 | `tool` | `tool_use_id` (== id), `name`, `input` (object; `{}` while streaming), `input_partial` (string while streaming), `streaming: bool`, `result: null \| {content: string, is_error: bool, images: [dataurl]}`, `duration_ms?` (live only: tool call to result, sent in the same patch as `result`) |
@@ -219,6 +220,9 @@ Requests never time out. They stay open until a device answers, the user interru
 | DELETE | `/api/agents/{id}/memory/file?path=` | | `{ok}`. Removes empty parent subfolders, reconfigures live sessions and emits `memory_changed` |
 | PUT | `/api/agents/{id}/memory/dream` | `{enabled, cron?, prompt?}` | `{dream: DreamStatus\|null}`. Enabling creates/updates the recurring Automations wake task `dream-<id>`; disabling deletes it (deleting in Automations also turns Dream off) |
 | POST | `/api/agents/{id}/memory/dream/run` | | `{ok, task_id?, run_id?, session_id?}`. Runs the agent's Dream consolidation immediately (reusing the `dream-<id>` wake task when present, else starting a one-off wake session) |
+| GET | `/api/agents/{id}/recall` | | `{enabled, global_enabled, effective, db, chunks, files, model, dim, updated_at}`. Semantic recall index status (`<cwd>/memory/.recall.db`); see `docs/protocol-recall.md` |
+| POST | `/api/agents/{id}/recall/rebuild` | | `{ok, chunks, files, model, dim, updated_at}`. Forces full re-embedding of workspace memory (`400` if not workspace memory, `502` on API error) |
+| POST | `/api/agents/{id}/recall/search` | `{query, k?}` | `{hits: [{ref, title, score, text}], ms}`. Debug/preview vector search over workspace memory |
 | GET | `/api/sessions/{sid}/items` | `?before=<item_id>&limit=200` | `{items, has_more}` (older history pages) |
 | POST | `/api/sessions/{sid}/uploads` | multipart `files` (no size limit besides the proxy) | `[Attachment]` |
 | GET | `/api/uploads/{sid}/{file_id}` | | file bytes (`Content-Disposition: inline`) |
@@ -230,7 +234,7 @@ Requests never time out. They stay open until a device answers, the user interru
 | GET | `/api/sessions/{sid}/files/stat` | `?path=<absolute path>` | `{name, size, mime, is_image}` with the same access rule, else `404` |
 | GET | `/api/config` | | `ConfigForm` (below) |
 | PATCH | `/api/config` | partial `ConfigForm` (`server` and `defaults` merge key by key; `pricing` replaces the whole table; `host`, `port`, `default_file_output_prompt` and `default_genui_prompt` are ignored) | `ConfigForm`. `422 {detail}` on invalid values. Comments in the config files are kept. |
-| GET/PUT | `/api/config/raw` | `?file=core\|agents\|chat\|workflow\|automations\|asr\|imagegen\|channels\|groupchat` (default `agents`); PUT `{content}` | `{content, file, path}`. Raw text of `data/config/<file>.toml`. In `core`, `password_hash` is masked as `"***"`; PUT keeps the existing hash when it sees `"***"`. PUT validates that file's schema and returns `400 {detail}` on invalid TOML or schema; the owning module reloads at once. Unknown `file`: `400`. |
+| GET/PUT | `/api/config/raw` | `?file=core\|agents\|chat\|recall\|workflow\|automations\|asr\|imagegen\|channels\|groupchat` (default `agents`); PUT `{content}` | `{content, file, path}`. Raw text of `data/config/<file>.toml`. In `core`, `password_hash` is masked as `"***"`; PUT keeps the existing hash when it sees `"***"`. PUT validates that file's schema and returns `400 {detail}` on invalid TOML or schema; the owning module reloads at once. Unknown `file`: `400`. |
 | GET | `/api/settings/overview` | | `{version, files: [{file, path, mtime}], modules: {agents: {agents, sessions}, chat: {assistants, providers, sessions}, workflow: {workflows, runs}}}` counts for the settings home page |
 
 | GET/POST | `/api/external/send` | `prompt`, `agent_id`, `key` (query, form or JSON; key may also be `X-API-Key`), optional `session_id` | No cookie. Plain text `Message Sent` immediately, header `X-Session-Id`. Without `session_id` a new session is created. With `session_id` (1-128 chars of `A-Za-z0-9_.@-`), an existing session of that agent is reused; an unknown id creates a new session with exactly that id. `400` bad `session_id`. `403` when `server.api_key` is empty, `401` bad key, `404` unknown agent or session owned by another agent. Per agent, external messages run strictly in order: each waits until the previous turn finishes (and until the target session is idle). |

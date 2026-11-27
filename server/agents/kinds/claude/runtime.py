@@ -99,6 +99,7 @@ class SessionRuntime:
         self.viewers = 0
         self.holds_slot = False
         self.pending_content = {}  # queued item id -> SDK content, so send_now can re-enqueue it
+        self.recalled_ids = set()
         self.turn_lock = asyncio.Lock()
 
     def release_slot(self):
@@ -388,10 +389,46 @@ class SessionRuntime:
         blocks[first]={**blocks[first],'text':stamp()+blocks[first]['text']}
         return blocks
 
+    @staticmethod
+    def _extract_text(content):
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return '\n'.join(b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text')
+        return ''
+
+    @staticmethod
+    def _prepend_block(content, block):
+        if isinstance(content, str):
+            return f'{block}\n\n{content}' if content else block
+        blocks = list(content)
+        first = next((i for i, b in enumerate(blocks) if isinstance(b, dict) and b.get('type') == 'text'), None)
+        if first is None:
+            return [{'type': 'text', 'text': block}, *blocks]
+        blocks[first] = {**blocks[first], 'text': f"{block}\n\n{blocks[first]['text']}"}
+        return blocks
+
+    async def _recall(self, content, found=None):
+        if found and found.get('recall'):
+            return None
+        agents_mod = self.manager.core.modules.get('agents') if self.manager.core else None
+        if not agents_mod:
+            return None
+        raw_text = self._extract_text(content)
+        if not raw_text.strip() or raw_text.lstrip().startswith('/'):
+            return None
+        agent = self.manager.session_agent(self.session)
+        return await agents_mod.recall_for(agent, self.session, raw_text, seen_ids=self.recalled_ids)
+
     async def _query(self, content, item_id=None, priority=None):
+        found=self.items.find(item_id) if item_id else None
+        recalled=await self._recall(content,found)
+        if recalled:
+            content=self._prepend_block(content,recalled['block'])
+            if found:
+                self.emit(self.items.patch(item_id,{'recall':{'hits':recalled['hits'],'ms':recalled['ms']}}))
         content=self.stamped(content)
         sdk_id=self.session.get('sdk_session_id') or self.fresh_session_id or self.cli_sid
-        found=self.items.find(item_id) if item_id else None
         message={'type':'user','message':{'role':'user','content':content},'parent_tool_use_id':None,'session_id':sdk_id}
         # Our own uuid lets cancel_async_message withdraw the message while it waits in the CLI queue.
         if found and found.get('cli_uuid'): message['uuid']=found['cli_uuid']
@@ -435,11 +472,12 @@ class SessionRuntime:
             self.session['fork_of']=None
             self.manager.index.update(self.sid,sdk_session_id=None,fork_of=None)
             self.fresh_session_id=str(uuid4())
-        self.emit(self.items.pending_user(payload['text'],payload['attachments'],payload['client_id']))
+        pending=self.items.pending_user(payload['text'],payload['attachments'],payload['client_id'])
+        self.emit(pending)
         if not await self._connect():
             self._reply_error(command,f'CLI connection failed: {self.connect_error}')
             return
-        await self._query(payload['content'])
+        await self._query(payload['content'],pending['item']['id'])
 
     async def _command(self,command):
         typ=command[0]
@@ -567,6 +605,11 @@ class SessionRuntime:
             if not self.written: self.pending_content.clear()
             await self.manager.extensions.emit('turn_result',session_id=self.sid,agent_id=self.session['agent_id'],
                                               result_item=next((e['item'] for e in events if e.get('item',{}).get('kind')=='result'),None))
+            if self.session.get('origin')=='wake' and self.manager.core:
+                agents_mod=self.manager.core.modules.get('agents')
+                if agents_mod:
+                    try: agents_mod.schedule_recall_sync(self.manager.session_agent(self.session),self.session)
+                    except Exception: pass
             events.append({'type':'session','session':self.manager.view(self.sid)})
         elif self.items.sdk_session_id and self.session.get('sdk_session_id')!=self.items.sdk_session_id:
             self.session['sdk_session_id']=self.items.sdk_session_id

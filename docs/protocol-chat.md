@@ -24,6 +24,12 @@ enabled = true             # effective = global AND assistant.files
 [memory]
 enabled = true             # effective = global AND assistant.memory
 
+[recall]
+enabled = false            # effective = global AND effective memory AND assistant.recall
+# top_k = 5                # optional overrides of recall.toml [retrieval]
+# min_score = 0.45
+# max_chars = 3000
+
 [profile]                  # the user as shown in chat
 name = "You"
 avatar = ""                # "" = first letter of name; "crab:<color>"; "file" = data/chat/avatars/_user
@@ -48,6 +54,7 @@ avatar = "crab:pink"       # "file" = data/chat/avatars/<id>
 description = ""
 files = true               # assistant text files and session text uploads/tools
 memory = false             # durable memory prompt and tools
+recall = false             # semantic recall (vector memory; effective when memory & chat [recall].enabled are on)
 model = ""                 # "" = [defaults].model
 effort = ""                # "" = [defaults].effort
 system_prompt = ""         # "" = [defaults].system_prompt
@@ -118,12 +125,12 @@ list, followed by the normal events of the new reply if one is generated.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/chat/meta` | | `{models: [{id: "<prov>/<model>", provider, model, format}], efforts, defaults, mcp_servers: [ids], profile}` |
-| GET/PATCH | `/api/chat/config` | partial `{defaults, titles, files, memory, providers, mcp_servers, profile}` (`providers` and `mcp_servers` replace whole lists/tables; omitted `api_key` keeps the stored one) | `{defaults, titles, files, memory, providers (with api_key), mcp_servers, profile}` |
+| GET/PATCH | `/api/chat/config` | partial `{defaults, titles, files, memory, recall, providers, mcp_servers, profile}` (`providers` and `mcp_servers` replace whole lists/tables; omitted `api_key` keeps the stored one) | `{defaults, titles, files, memory, recall, providers (with api_key), mcp_servers, profile}` |
 | POST | `/api/chat/providers/models` | `Provider` (unsaved form; when `api_key` is omitted or `""` and a stored provider has the same `id`, its key is used) | `{models: [ids sorted]}`; errors `502 {detail}`. openai: `GET {base_url}/models`; anthropic: `GET {base_url}/models` with `x-api-key` + `anthropic-version: 2023-06-01`. Reads `data[].id` |
 | GET/POST | `/api/chat/profile/avatar` | multipart `file` (image, at most 2 MB) | bytes / `{profile}` (sets `avatar = "file"`) |
 | POST | `/api/chat/providers/{id}/test` | | `{ok, error?, models?}` (openai: GET `/models`; anthropic: a 1-token message) |
 | GET | `/api/chat/assistants` | | `[Assistant]` with computed `status {running, last_session}` and `recent: [ChatSession]` |
-| POST/GET/PATCH/DELETE | `/api/chat/assistants[/{id}]` | | Assistant with `files: bool = true`, `memory: bool = false`, computed `status` and `recent` (`_default` can be GET/PATCH, not DELETE) |
+| POST/GET/PATCH/DELETE | `/api/chat/assistants[/{id}]` | | Assistant with `files: bool = true`, `memory: bool = false`, `recall: bool = false`, computed `status` and `recent` (`_default` can be GET/PATCH, not DELETE) |
 | POST | `/api/chat/assistants/reorder` | `{ids}` | `{ok}` |
 | GET/POST | `/api/chat/assistants/{id}/avatar` | multipart | bytes / Assistant |
 | GET | `/api/chat/assistants/{id}/sessions` | | `[ChatSession]` newest first |
@@ -157,6 +164,9 @@ are off. Deleting an assistant removes its sessions, file folder and memory file
 | PATCH | `/api/chat/assistants/{aid}/memory/{id}` | `{text}` | updated `Memory` (source preserved) |
 | DELETE | `/api/chat/assistants/{aid}/memory/{id}` | | `{ok: true}` |
 | DELETE | `/api/chat/assistants/{aid}/memory` | | clear all, `{ok: true}` |
+| GET | `/api/chat/assistants/{aid}/recall` | | `{enabled, global_enabled, effective, db, chunks, files, model, dim, updated_at}` |
+| POST | `/api/chat/assistants/{aid}/recall/rebuild` | | `{ok, chunks, files, model, dim, updated_at}` |
+| POST | `/api/chat/assistants/{aid}/recall/search` | `{query, k?}` | `{hits: [{ref, title, score, text}], ms}` |
 
 `AssistantFile = {id, name, size, chars, lines, created_at}`. Stored under
 `data/chat/assistants/<aid>/files/<fid>`, with an `index.json` list of metadata. Uploads must decode as UTF-8,
@@ -174,15 +184,18 @@ longer files append `The rest of this file can be read with file_read.` on a new
 Images retain their existing provider image blocks and 10 MiB upload limit.
 
 `Memory = {id, text, created_at, updated_at, source: "assistant" | "user"}`. Stored as a JSON list in
-`data/chat/memory/<aid>.json`, isolated per assistant. Text must have 1..1000 characters (422); at most 200 entries
+`data/chat/memory/<aid>.json`, isolated per assistant (derived vector index in `data/chat/memory/<aid>.recall.db`). Text must have 1..1000 characters (422); at most 2000 entries
 per assistant (409). Updates preserve the original source and creation time. Every REST/tool memory mutation
 emits `/ws/events` `{type: "chat_changed", scope: "memory", assistant_id: aid}`.
 
 ### Local tools and prompt assembly
 The effective system prompt keeps the existing override → assistant → defaults resolution. Append, in order,
 a `Files` section (assistant filenames, byte sizes, line counts, and tool instructions) when effective files are
-on and assistant files exist, then a `Memory` section when effective memory is on. The latter lists every
-`[id] text` and instructs saving durable user facts/preferences with the tools, without saving secrets.
+on and assistant files exist, then a `Memory` section when effective memory is on. When semantic recall is off or
+the assistant has at most 30 entries, the latter lists every `[id] text` and per-turn recall is skipped; when
+semantic recall is effective and the assistant has more than 30 entries, it omits the full list and retrieves
+relevant memories per turn into the user message (`recall` field on the user item; see `docs/protocol-recall.md`).
+In both cases it instructs saving durable user facts/preferences with the tools, without saving secrets.
 Then the outputs of the `core.prompts` providers (the channel prompt of a session bound to a channel, the group
 prompt of a GroupChat member session). Join nonempty parts with blank lines. Switches affect prompt sections and tool availability independently.
 

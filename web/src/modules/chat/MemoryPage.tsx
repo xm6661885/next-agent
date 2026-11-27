@@ -1,12 +1,13 @@
 // Assistant memory: short notes injected into every chat with this assistant.
 
 import { useEffect, useState } from 'preact/hooks'
-import { chatVersion, toastError } from '../../lib/store'
+import { chatVersion, toast, toastError } from '../../lib/store'
 import { back } from '../../lib/router'
 import { BackButton, Sheet, TopBar, confirmDialog, promptDialog, useScrolled } from '../../components/ui'
-import { IconBrain, IconMore, IconPlus, IconTrash } from '../../components/icons'
+import { IconBrain, IconMore, IconPlus, IconRefresh, IconSearch, IconTrash } from '../../components/icons'
 import { relTime } from '../../lib/util'
 import { chatApi, type Assistant, type Memory } from './api'
+import type { RecallHit, RecallStatus } from '../../lib/types'
 
 export function MemoryPage({ assistantId }: { assistantId: string }) {
   const { scrolled, onScroll, ref } = useScrolled()
@@ -16,10 +17,37 @@ export function MemoryPage({ assistantId }: { assistantId: string }) {
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const [menu, setMenu] = useState(false)
+  const [recallStatus, setRecallStatus] = useState<RecallStatus | null>(null)
+  const [semQuery, setSemQuery] = useState('')
+  const [semHits, setSemHits] = useState<{ hits: RecallHit[]; ms: number } | null>(null)
+  const [semBusy, setSemBusy] = useState(false)
+  const [rebuilding, setRebuilding] = useState(false)
   // Every chat_changed event bumps chatVersion, including the memory scope for this assistant.
-  useEffect(() => { chatApi.assistant(assistantId).then(setA).catch(toastError) }, [assistantId])
+  useEffect(() => {
+    chatApi.assistant(assistantId).then(setA).catch(toastError)
+    chatApi.assistantRecall(assistantId).then(setRecallStatus).catch(() => setRecallStatus(null))
+  }, [assistantId])
   useEffect(() => { chatApi.memories(assistantId).then(setList).catch(toastError) }, [assistantId, chatVersion.value])
   const name = a?.name || 'the assistant'
+
+  const runSearch = async (e: Event) => {
+    e.preventDefault()
+    const query = semQuery.trim()
+    if (!query) return
+    setSemBusy(true)
+    try {
+      setSemHits(await chatApi.searchAssistantRecall(assistantId, query))
+    } catch (err) { toastError(err) } finally { setSemBusy(false) }
+  }
+
+  const rebuild = async () => {
+    setRebuilding(true)
+    try {
+      const r = await chatApi.rebuildAssistantRecall(assistantId)
+      toast(`Indexed ${r.chunks} chunks`)
+      chatApi.assistantRecall(assistantId).then(setRecallStatus).catch(() => {})
+    } catch (err) { toastError(err) } finally { setRebuilding(false) }
+  }
 
   const add = async () => {
     const t = (await promptDialog({ title: 'Add to memory', placeholder: 'Something to remember', confirm: 'Add' }))?.trim()
@@ -56,6 +84,50 @@ export function MemoryPage({ assistantId }: { assistantId: string }) {
         <div class="container">
           <h1 class="large-title rise">Memory</h1>
           <p class="subtitle rise" style={{ '--i': 1 }}>What {name} remembers across chats.</p>
+          {list && list.length > 0 && (
+            <div class="group" style={{ marginBottom: '16px' }}>
+              <form class="field" onSubmit={runSearch}>
+                <div class="field-row" style={{ alignItems: 'center', gap: '8px' }}>
+                  <input class="input" style={{ flex: 1 }} value={semQuery} placeholder="Semantic search memories..."
+                    onInput={(e) => setSemQuery((e.target as HTMLInputElement).value)} />
+                  <button type="submit" class="btn small primary" disabled={semBusy || !semQuery.trim()}>
+                    {semBusy ? <span class="spinner" /> : <IconSearch width={15} height={15} />} Search
+                  </button>
+                </div>
+              </form>
+              {recallStatus && (
+                <div class="mem-dream-actions">
+                  <span class="fhint" style={{ margin: 0, flex: 1 }}>
+                    {recallStatus.chunks > 0
+                      ? `${recallStatus.chunks} indexed${recallStatus.updated_at ? ` · updated ${relTime(recallStatus.updated_at)}` : ''}`
+                      : 'Not indexed yet'}
+                    {recallStatus.effective ? ' · Recall on' : ' · Recall off'}
+                  </span>
+                  <button type="button" class="btn small" disabled={rebuilding} onClick={rebuild}>
+                    {rebuilding ? <span class="spinner" /> : <IconRefresh width={14} height={14} />} Rebuild
+                  </button>
+                </div>
+              )}
+              {semHits && (
+                semHits.hits.length === 0 ? (
+                  <div class="fhint" style={{ padding: '8px 16px 14px' }}>No matches ({semHits.ms} ms).</div>
+                ) : (
+                  semHits.hits.map((h, i) => {
+                    const id = h.ref.startsWith('mem:') ? h.ref.slice(4) : ''
+                    const found = id ? list.find((m) => m.id === id) : undefined
+                    return (
+                      <button key={`${h.ref}-${i}`} type="button" class="row" onClick={() => found && openEdit(found)}>
+                        <span class="label">
+                          <span class="mem-text">{h.text}</span>
+                          <span class="hint">Score {h.score.toFixed(2)} · {h.ref}</span>
+                        </span>
+                      </button>
+                    )
+                  })
+                )
+              )}
+            </div>
+          )}
           {list === null ? (
             <div class="group">{[0, 1].map((i) => <div key={i} class="row"><div class="skeleton" style={{ height: '36px', flex: 1 }} /></div>)}</div>
           ) : list.length === 0 ? (

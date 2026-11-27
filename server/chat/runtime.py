@@ -19,6 +19,8 @@ from .store import page
 from .resources import Resources
 from .local_tools import LocalTools
 
+CHAT_RECALL_THRESHOLD = 30
+
 
 class ChatRuntime:
     def __init__(self, manager, sid):
@@ -34,6 +36,7 @@ class ChatRuntime:
         self.task = self.active = self.title_task = None
         self.started = False
         self.backlog = None   # messages delivered while replying: {id, texts, attachments}
+        self.recalled_ids = set()
 
     def emit(self, event):
         self.seq += 1
@@ -230,6 +233,11 @@ class ChatRuntime:
             settings = self.manager.resolve(self.sid)
             model = settings['model']
             provider, name = self.manager.provider_model(model)
+            last_user = next((i for i in reversed(self.items) if i['kind']=='user'), None)
+            if last_user and not last_user.get('recall'):
+                recalled = await self.manager.recall_for(self.session['assistant_id'], last_user['text'], seen_ids=self.recalled_ids)
+                if recalled:
+                    self.patch(last_user, recall={'hits': recalled['hits'], 'ms': recalled['ms']})
             async with mcp_tools.tools_for_reply(self.manager.config.data.mcp_servers, list(self.session['mcp']), self.notice) as layer:
                 local = LocalTools(self.manager, self.sid)
                 tools = local.tools + await mcp_tools.list_tools(layer)
@@ -300,6 +308,7 @@ class ChatManager:
         self.core, self.config, self.store = core, config, store
         self.runtimes = {}
         self.resources = Resources(store.root)
+        self.tasks = set()
 
     def assistant(self, aid):
         if aid=='_default': return self.config.data.default_assistant
@@ -376,6 +385,8 @@ class ChatManager:
         self.changed_event()
 
     async def close(self):
+        for task in list(self.tasks): task.cancel()
+        if self.tasks: await asyncio.gather(*list(self.tasks), return_exceptions=True)
         await asyncio.gather(*(r.close() for r in self.runtimes.values()))
 
     def resolve(self, sid):
@@ -398,9 +409,15 @@ class ChatManager:
                 listing = '\n'.join(f"- {r['name']} ({r['size']} bytes, {r['lines']} lines)" for r in files)
                 parts.append('Files\n'+listing+'\nRead these files with file_read or search them with file_search.')
         if self.enabled(aid, 'memory'):
-            entries = '\n'.join(f"[{r['id']}] {r['text']}" for r in self.resources.memories(aid))
-            parts.append('Memory\n'+entries+'\nSave durable facts about the user and preferences with memory_add, '
-                         'memory_update and memory_delete. Do not save secrets.')
+            mems = self.resources.memories(aid)
+            if self.recall_effective(aid) and len(mems) > CHAT_RECALL_THRESHOLD:
+                parts.append('Memory\nRelevant saved memories are retrieved automatically on each turn. '
+                             'Save durable facts about the user and preferences with memory_add, '
+                             'memory_update and memory_delete. Do not save secrets.')
+            else:
+                entries = '\n'.join(f"[{r['id']}] {r['text']}" for r in mems)
+                parts.append('Memory\n'+entries+'\nSave durable facts about the user and preferences with memory_add, '
+                             'memory_update and memory_delete. Do not save secrets.')
         parts += [provider('chat', aid, session) for provider in self.core.prompts]
         values['system_prompt'] = '\n\n'.join(part for part in parts if part)
         return values
@@ -444,8 +461,37 @@ class ChatManager:
     def enabled(self, aid, feature):
         return getattr(self.config.data, feature).enabled and getattr(self.assistant(aid), feature)
 
+    def recall_effective(self, aid):
+        return bool(self.config.data.recall.enabled) and self.enabled(aid, 'memory') and bool(self.assistant(aid).recall)
+
+    async def recall_for(self, aid, text, *, seen_ids=None):
+        svc = getattr(self.core, 'recall', None)
+        if not svc or not self.recall_effective(aid):
+            return None
+        mems = self.resources.memories(aid)
+        if len(mems) <= CHAT_RECALL_THRESHOLD:
+            return None
+        return await svc.recall_entries(
+            self.resources.recall_db_path(aid), mems, text,
+            overrides=self.config.data.recall, seen_ids=seen_ids,
+        )
+
+    def schedule_recall_sync(self, aid):
+        svc = getattr(self.core, 'recall', None)
+        if not svc or not self.recall_effective(aid):
+            return
+        try:
+            mems = self.resources.memories(aid)
+            db = self.resources.recall_db_path(aid)
+            task = asyncio.create_task(svc.sync_entries(db, mems, force=False, strict=False))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+        except RuntimeError:
+            pass
+
     def memory_changed(self, aid):
         self.core.emit({'type': 'chat_changed', 'scope': 'memory', 'assistant_id': aid})
+        self.schedule_recall_sync(aid)
 
     def provider_model(self, model):
         pid, _, name = model.partition('/')
@@ -458,22 +504,28 @@ class ChatManager:
         data = self.config.data
         return dict(defaults=data.defaults.model_dump(), mcp_servers={k: v.model_dump(exclude_unset=True) for k, v in data.mcp_servers.items()},
                     providers=[p.model_dump() for p in data.providers], profile=data.profile.model_dump(),
-                    titles=data.titles.model_dump(), files=data.files.model_dump(), memory=data.memory.model_dump())
+                    titles=data.titles.model_dump(), files=data.files.model_dump(), memory=data.memory.model_dump(),
+                    recall=data.recall.model_dump())
 
     def save_config(self, changes):
-        try: ChatConfig.model_validate({**self.config.data.model_dump(), **changes})
+        try: validated = ChatConfig.model_validate({**self.config.data.model_dump(), **changes})
         except ValidationError as exc: raise HTTPException(422, str(exc)) from exc
         for key, value in changes.items():
-            if isinstance(value, dict) and key in ('defaults', 'default_assistant', 'profile', 'titles', 'files', 'memory'):
+            if isinstance(value, dict) and key in ('defaults', 'default_assistant', 'profile', 'titles', 'files', 'memory', 'recall'):
                 if key not in self.config.doc: self.config.doc[key] = tomlkit.table()
-                self.config.doc[key].update(value)
+                dumped = getattr(validated, key).model_dump(mode='json')
+                for k, v in dumped.items():
+                    if v is None:
+                        if k in self.config.doc[key]: del self.config.doc[key][k]
+                    else:
+                        self.config.doc[key][k] = v
             else: self.config.doc[key] = tomlkit.item(value)
         self.config.save()
         self.changed_event()
 
     def patch_config(self, body):
         changes = body.model_dump(exclude_unset=True)
-        for key in ('defaults', 'profile', 'titles', 'files', 'memory'):
+        for key in ('defaults', 'profile', 'titles', 'files', 'memory', 'recall'):
             if key in changes: changes[key] = {**getattr(self.config.data, key).model_dump(), **changes[key]}
         if 'providers' in changes:
             keys = {p.id: p.api_key for p in self.config.data.providers}

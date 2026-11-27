@@ -4,7 +4,7 @@ import { authed } from './store'
 import type {
   Agent, AgentKindInfo, AgentMemoryListing, AgentModes, AgentOptions, Artifact, Attachment, CodexModel,
   ConfigForm, ConfigOption, DirListing, DreamStatus, Importable, Item, MemoryFile, MemoryListing,
-  Meta, RunningRow, SearchHit, Session,
+  Meta, RecallConfig, RecallHit, RecallStatus, RunningRow, SearchHit, Session,
 } from './types'
 
 export class ApiError extends Error {
@@ -140,7 +140,7 @@ export const api = {
 
   status: () => get<{ live: number; max_concurrent: number; queued: number; memory_mb: number }>('/api/status'),
   config: () => get<ConfigForm>('/api/config'),
-  updateConfig: (p: Partial<{ server: Partial<ConfigForm['server']>; defaults: Partial<ConfigForm['defaults']>; pricing: ConfigForm['pricing']; builtin_mcp: Partial<ConfigForm['builtin_mcp']>; titles: Partial<ConfigForm['titles']>; memory: Partial<ConfigForm['memory']> }>) =>
+  updateConfig: (p: Partial<{ server: Partial<ConfigForm['server']>; defaults: Partial<ConfigForm['defaults']>; pricing: ConfigForm['pricing']; builtin_mcp: Partial<ConfigForm['builtin_mcp']>; titles: Partial<ConfigForm['titles']>; memory: Partial<ConfigForm['memory']>; recall: Partial<ConfigForm['recall']> }>) =>
     patch<ConfigForm>('/api/config', p),
   fileUrl: (sid: string, path: string, download = false) =>
     `/api/sessions/${enc(sid)}/files?path=${enc(path)}${download ? '&download=1' : ''}`,
@@ -163,4 +163,13 @@ export const api = {
     put<{ dream: DreamStatus | null }>(`/api/agents/${enc(aid)}/memory/dream`, body),
   runAgentDream: (aid: string) =>
     post<{ ok: boolean; task_id?: number; run_id?: number; session_id?: string | null }>(`/api/agents/${enc(aid)}/memory/dream/run`),
+
+  recallConfig: () => get<RecallConfig>('/api/recall/config'),
+  updateRecallConfig: (p: { api?: Partial<RecallConfig['api']> & { api_key?: string }; retrieval?: Partial<RecallConfig['retrieval']>; chunk?: Partial<RecallConfig['chunk']> }) =>
+    patch<RecallConfig>('/api/recall/config', p),
+  testRecall: () => post<{ ok: boolean; dim: number; ms: number; error?: string }>('/api/recall/test'),
+  agentRecall: (aid: string) => get<RecallStatus>(`/api/agents/${enc(aid)}/recall`),
+  rebuildAgentRecall: (aid: string) => post<{ ok: boolean; chunks: number; files: number; model: string; dim: number; updated_at: number | null }>(`/api/agents/${enc(aid)}/recall/rebuild`),
+  searchAgentRecall: (aid: string, query: string, k?: number) =>
+    post<{ hits: RecallHit[]; ms: number }>(`/api/agents/${enc(aid)}/recall/search`, k !== undefined ? { query, k } : { query }),
 }

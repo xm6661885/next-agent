@@ -8,6 +8,7 @@ from pathlib import Path
 import tomlkit
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
+from .. import memory as mem
 from .config import Agent, GROUPS, TEMP_AGENT, TempAgent, temp_agent
 from .kinds.claude.kind import ClaudeKind
 from .kinds.antigravity.kind import AntigravityKind
@@ -123,6 +124,51 @@ class AgentManager:
 
     def can_steer(self, aid):
         return bool(self.kind(self.agent(aid).kind).capabilities.get('steer'))
+
+    # ---------- Semantic recall ----------
+    def recall_effective(self, agent) -> bool:
+        if not agent or agent.id == TEMP_AGENT:
+            return False
+        if not self.kind(agent.kind).capabilities.get('local_cwd'):
+            return False
+        if not self.config.config.recall.enabled:
+            return False
+        return getattr(agent, 'memory_mode', 'off') == 'workspace' and bool(getattr(agent, 'recall', False))
+
+    def recall_db_and_dir(self, agent, session=None) -> tuple[Path, Path] | None:
+        cwd = (session or {}).get('cwd') or getattr(agent, 'cwd', '')
+        if not cwd:
+            return None
+        mem_dir = mem.workspace_root(cwd)
+        return mem.recall_db_path(mem_dir), mem_dir
+
+    async def recall_for(self, agent, session, text, *, seen_ids=None) -> dict | None:
+        svc = getattr(self.core, 'recall', None) if self.core else None
+        if not svc or not self.recall_effective(agent):
+            return None
+        if not isinstance(text, str) or not text.strip() or text.lstrip().startswith('/'):
+            return None
+        loc = self.recall_db_and_dir(agent, session)
+        if not loc:
+            return None
+        db_path, mem_dir = loc
+        return await svc.recall_dir(
+            db_path, mem_dir, text, overrides=self.config.config.recall, seen_ids=seen_ids,
+        )
+
+    def schedule_recall_sync(self, agent, session=None):
+        svc = getattr(self.core, 'recall', None) if self.core else None
+        if not svc or not self.recall_effective(agent):
+            return
+        loc = self.recall_db_and_dir(agent, session)
+        if not loc:
+            return
+        db_path, mem_dir = loc
+        try:
+            task = asyncio.create_task(svc.sync_dir(db_path, mem_dir, force=False, strict=False))
+            self._track_task(task)
+        except RuntimeError:
+            pass
 
     # ---------- Agent CRUD & groups ----------
     async def _agent_changed(self, aid):

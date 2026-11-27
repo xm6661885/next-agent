@@ -3,7 +3,7 @@
 Web console with Chat, Agents (Claude, Antigravity, Codex, ACP TCP, ACP stdio), Workflow, Automations, speech to text and image generation, plus a built-in MCP server. See README.md for usage and `docs/architecture.md` for the module map.
 
 ## Read first
-- `docs/protocol.md` (core + unified agents), `protocol-acp-agent.md`, `protocol-channels.md`, `protocol-groupchat.md`, `protocol-chat.md`, `protocol-workflow.md`, `protocol-automations.md`, `protocol-apps.md` and `builtin-mcp.md` are the contracts between `server/` and `web/`. Change both sides together and update the doc.
+- `docs/protocol.md` (core + unified agents), `protocol-acp-agent.md`, `protocol-channels.md`, `protocol-groupchat.md`, `protocol-chat.md`, `protocol-recall.md`, `protocol-workflow.md`, `protocol-automations.md`, `protocol-apps.md` and `builtin-mcp.md` are the contracts between `server/` and `web/`. Change both sides together and update the doc.
 - Modules never import each other's internals. Cross-module work goes through `core.bridge` (`server/bridge.py`); Workflow cards and collab tools never start their own CLI.
 - `docs/sdk-notes.md` has the Claude SDK facts. Section 9 was verified against the real CLI and wins over the earlier sections.
 - `docs/backend-spec.md` is the original backend design. The code is the source of truth now.
@@ -21,7 +21,7 @@ Web console with Chat, Agents (Claude, Antigravity, Codex, ACP TCP, ACP stdio), 
 - `server/extensions.py`: `ExtensionBus`, the hook point for webhooks, notifications and agent groups. Events: `session_state`, `turn_result`, `permission_request`, `agent_changed`.
 - `server/messaging/`: shared bot kinds (`ChannelKind`, Telegram) and `render.py`, used by Channels and GroupChat.
 - `core.prompts`: system prompt providers consulted by Claude `options.py`, adapter runtimes, and Chat; Channels and GroupChat add theirs there.
-- `server/channels/`, `server/groupchat/`, `server/chat/`, `server/workflow/`, `server/builtin/`, `server/automations/`, `server/asr/`, `server/imagegen/`: one package per module, each with `mount(app, core)`. Each owns a `data/config/*.toml` file except Built-in MCP, which uses `agents.toml`.
+- `server/channels/`, `server/groupchat/`, `server/chat/`, `server/recall/`, `server/workflow/`, `server/builtin/`, `server/automations/`, `server/asr/`, `server/imagegen/`: one package per module, each with `mount(app, core)`. Each owns a `data/config/*.toml` file except Built-in MCP, which uses `agents.toml`.
 - `web/src/modules/<module>/`: each module's pages and its own copy of the chat UI (`chat/` and `adapter-chat/` inside `agents/`, with `conn.ts` resuming by `seq`). Never import chat components across modules. Shared primitives live in `web/src/components` and `web/src/lib`. Styles live in `web/src/styles/` and use the CSS variables in `base.css`.
 - Tab roots are listed in `isTabRoot` (`web/src/lib/router.ts`); the route wrapper adds `with-tabbar`, so pages must not add it again.
 

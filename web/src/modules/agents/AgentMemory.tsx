@@ -5,10 +5,10 @@ import { api } from '../../lib/api'
 import { agents, toast, toastError } from '../../lib/store'
 import { back, navigate } from '../../lib/router'
 import { BackButton, Segmented, Sheet, Switch, TopBar, confirmDialog, promptDialog, useScrolled } from '../../components/ui'
-import { IconAutomation, IconBrain, IconChevronDown, IconFile, IconMoon, IconPlus, IconSearch, IconSettings, IconTrash } from '../../components/icons'
+import { IconAutomation, IconBrain, IconChevronDown, IconFile, IconMoon, IconPlus, IconRefresh, IconSearch, IconSettings, IconTrash } from '../../components/icons'
 import { relTime, shortPath } from '../../lib/util'
 import { renderMarkdown } from './chat/markdown'
-import type { Agent, AgentMemoryListing, MemoryFile } from '../../lib/types'
+import type { Agent, AgentMemoryListing, MemoryFile, RecallHit, RecallStatus } from '../../lib/types'
 
 const NEW_TEMPLATE = (slug: string) => `---\nname: ${slug}\ndescription: \ntype: note\n---\n\n`
 const INDEX_TEMPLATE = '# Memory\n\n## Preferences\n\n## Open loops\n\n## Topics\n'
@@ -29,6 +29,11 @@ export function AgentMemory({ agentId }: { agentId: string }) {
   const [dreamEditOpen, setDreamEditOpen] = useState(false)
   const [dreamCron, setDreamCron] = useState('')
   const [dreamPrompt, setDreamPrompt] = useState('')
+  const [recallStatus, setRecallStatus] = useState<RecallStatus | null>(null)
+  const [semQuery, setSemQuery] = useState('')
+  const [semHits, setSemHits] = useState<{ hits: RecallHit[]; ms: number } | null>(null)
+  const [semBusy, setSemBusy] = useState(false)
+  const [rebuilding, setRebuilding] = useState(false)
 
   const load = async () => {
     try {
@@ -36,7 +41,32 @@ export function AgentMemory({ agentId }: { agentId: string }) {
       setData(res)
       setDreamCron(res.dream?.schedule_value || res.dream_defaults.cron || '0 4 * * *')
       setDreamPrompt(res.dream?.prompt || res.dream_defaults.prompt || '')
+      if (res.mode === 'workspace') {
+        api.agentRecall(agentId).then(setRecallStatus).catch(() => setRecallStatus(null))
+      } else {
+        setRecallStatus(null)
+      }
     } catch (e) { toastError(e) }
+  }
+
+  const runSemanticSearch = async (e: Event) => {
+    e.preventDefault()
+    const query = semQuery.trim()
+    if (!query) return
+    setSemBusy(true)
+    try {
+      const res = await api.searchAgentRecall(agentId, query)
+      setSemHits(res)
+    } catch (err) { toastError(err) } finally { setSemBusy(false) }
+  }
+
+  const rebuildIndex = async () => {
+    setRebuilding(true)
+    try {
+      const r = await api.rebuildAgentRecall(agentId)
+      toast(`Indexed ${r.chunks} chunks`)
+      api.agentRecall(agentId).then(setRecallStatus).catch(() => {})
+    } catch (err) { toastError(err) } finally { setRebuilding(false) }
   }
 
   useEffect(() => {
@@ -206,6 +236,54 @@ export function AgentMemory({ agentId }: { agentId: string }) {
                           }}>Reset to default</button>
                         </div>
                       </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {isWorkspace && (
+                <>
+                  <div class="group-title">Semantic search</div>
+                  <div class="group">
+                    <form class="field" onSubmit={runSemanticSearch}>
+                      <div class="field-row" style={{ alignItems: 'center', gap: '8px' }}>
+                        <input class="input" style={{ flex: 1 }} value={semQuery} placeholder="Search memory by meaning..."
+                          onInput={(e) => setSemQuery((e.target as HTMLInputElement).value)} />
+                        <button type="submit" class="btn small primary" disabled={semBusy || !semQuery.trim()}>
+                          {semBusy ? <span class="spinner" /> : <IconSearch width={15} height={15} />} Search
+                        </button>
+                      </div>
+                    </form>
+                    {recallStatus && (
+                      <div class="mem-dream-actions">
+                        <span class="fhint" style={{ margin: 0, flex: 1 }}>
+                          {recallStatus.chunks > 0
+                            ? `${recallStatus.chunks} chunk${recallStatus.chunks === 1 ? '' : 's'} · ${recallStatus.files} file${recallStatus.files === 1 ? '' : 's'}${recallStatus.updated_at ? ` · updated ${relTime(recallStatus.updated_at)}` : ''}`
+                            : 'Not indexed yet'}
+                          {recallStatus.effective ? ' · Recall on' : ' · Recall off'}
+                        </span>
+                        <button type="button" class="btn small" disabled={rebuilding} onClick={rebuildIndex}>
+                          {rebuilding ? <span class="spinner" /> : <IconRefresh width={14} height={14} />} Rebuild
+                        </button>
+                      </div>
+                    )}
+                    {semHits && (
+                      semHits.hits.length === 0 ? (
+                        <div class="fhint" style={{ padding: '8px 16px 14px' }}>No indexed matches ({semHits.ms} ms).</div>
+                      ) : (
+                        semHits.hits.map((h, i) => (
+                          <button key={`${h.ref}-${i}`} type="button" class="row" onClick={() => setOpen({ path: h.ref })}>
+                            <IconFile width={18} height={18} class="dir-icon" />
+                            <span class="label">
+                              <span class="session-title">
+                                {h.title ? `${h.ref} § ${h.title}` : h.ref}
+                                <span class="mem-type t-user">{h.score.toFixed(2)}</span>
+                              </span>
+                              <span class="hint recall-hit-snippet">{h.text}</span>
+                            </span>
+                          </button>
+                        ))
+                      )
                     )}
                   </div>
                 </>

@@ -1,7 +1,7 @@
 // Chat module REST client and types. Mirrors docs/protocol-chat.md.
 
 import { request, uploadTo } from '../../lib/api'
-import type { Item } from '../../lib/types'
+import type { Item, ModuleRecallConfig, RecallHit, RecallStatus } from '../../lib/types'
 
 export type Effort = 'off' | 'low' | 'medium' | 'high' | 'max'
 export const EFFORTS: Effort[] = ['off', 'low', 'medium', 'high', 'max']
@@ -13,13 +13,13 @@ export type McpServer = { type?: 'stdio'; command: string; args?: string[]; env?
 export interface Profile { name: string; avatar: string }
 export interface TitlesConfig { enabled: boolean; model: string; prompt: string }
 export interface SwitchConfig { enabled: boolean }
-export interface ChatConfig { defaults: ChatDefaults; titles: TitlesConfig; files: SwitchConfig; memory: SwitchConfig; providers: Provider[]; mcp_servers: Record<string, McpServer>; profile: Profile }
+export interface ChatConfig { defaults: ChatDefaults; titles: TitlesConfig; files: SwitchConfig; memory: SwitchConfig; recall: ModuleRecallConfig; providers: Provider[]; mcp_servers: Record<string, McpServer>; profile: Profile }
 export interface ModelRef { id: string; provider: string; model: string; format: string }
 export interface ChatMeta { models: ModelRef[]; efforts: Effort[]; defaults: ChatDefaults; mcp_servers: string[]; profile: Profile }
 export interface Assistant {
   id: string; name: string; avatar: string; description: string; model: string; effort: Effort | ''
   system_prompt: string; temperature: number; mcp: string[]; created_at?: string; order: number
-  files?: boolean; memory?: boolean
+  files?: boolean; memory?: boolean; recall?: boolean
   status?: { running: number; last_session: { id: string; title: string; updated_at: string; preview: string } | null }
   recent?: ChatSession[]
 }
@@ -71,6 +71,10 @@ export const chatApi = {
   updateMemory: (aid: string, id: string, text: string) => patch<Memory>(`/api/chat/assistants/${enc(aid)}/memory/${enc(id)}`, { text }),
   deleteMemory: (aid: string, id: string) => request<{ ok: boolean }>('DELETE', `/api/chat/assistants/${enc(aid)}/memory/${enc(id)}`),
   clearMemory: (aid: string) => request<{ ok: boolean }>('DELETE', `/api/chat/assistants/${enc(aid)}/memory`),
+  assistantRecall: (aid: string) => get<RecallStatus>(`/api/chat/assistants/${enc(aid)}/recall`),
+  rebuildAssistantRecall: (aid: string) => post<{ ok: boolean; chunks: number; files: number; model: string; dim: number; updated_at: number | null }>(`/api/chat/assistants/${enc(aid)}/recall/rebuild`),
+  searchAssistantRecall: (aid: string, query: string, k?: number) =>
+    post<{ hits: RecallHit[]; ms: number }>(`/api/chat/assistants/${enc(aid)}/recall/search`, k !== undefined ? { query, k } : { query }),
   upload: (sid: string, files: File[], onProgress?: (p: number) => void) => uploadTo(`/api/chat/sessions/${enc(sid)}/uploads`, files, onProgress),
 }
 

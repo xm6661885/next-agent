@@ -160,22 +160,80 @@ def router(core, manager):
 
     @api.put('/api/agents/{aid}/memory/file')
     async def agent_memory_write(aid: str, request: Request):
-        _, mode, base = _agent_mem_root(aid)
+        agent, mode, base = _agent_mem_root(aid)
         body = await request.json()
         result = await asyncio.to_thread(mem.write_under, base, body.get('path', ''), body.get('content', ''), bool(body.get('create')))
         if mode == 'workspace':
             manager.reconfigure(aid)
+            manager.schedule_recall_sync(agent)
         core.emit({'type': 'memory_changed', 'module': 'agents', 'agent_id': aid})
         return result
 
     @api.delete('/api/agents/{aid}/memory/file')
     async def agent_memory_delete(aid: str, path: str):
-        _, mode, base = _agent_mem_root(aid)
+        agent, mode, base = _agent_mem_root(aid)
         await asyncio.to_thread(mem.delete_under, base, path)
         if mode == 'workspace':
             manager.reconfigure(aid)
+            manager.schedule_recall_sync(agent)
         core.emit({'type': 'memory_changed', 'module': 'agents', 'agent_id': aid})
         return {'ok': True}
+
+    @api.get('/api/agents/{aid}/recall')
+    async def agent_recall_status(aid: str):
+        if aid == TEMP_AGENT:
+            raise HTTPException(400, 'Temporary agent has no managed memory')
+        agent = manager.agent(aid)
+        supported = bool(manager.kind(agent.kind).capabilities.get('local_cwd'))
+        mode = getattr(agent, 'memory_mode', 'off') if supported else 'off'
+        enabled = bool(getattr(agent, 'recall', False)) if mode == 'workspace' else False
+        effective = manager.recall_effective(agent)
+        loc = manager.recall_db_and_dir(agent) if mode == 'workspace' else None
+        db_str = str(loc[0]) if loc else ''
+        svc = getattr(core, 'recall', None)
+        stats = await asyncio.to_thread(svc.stats, loc[0]) if (svc and loc) else {
+            'chunks': 0, 'files': 0, 'model': '', 'dim': 0, 'updated_at': None,
+        }
+        return {
+            'enabled': enabled,
+            'global_enabled': bool(manager.config.config.recall.enabled),
+            'effective': effective,
+            'db': db_str,
+            **stats,
+        }
+
+    @api.post('/api/agents/{aid}/recall/rebuild')
+    async def agent_recall_rebuild(aid: str):
+        _, _, base = _agent_mem_root(aid, require_workspace=True)
+        svc = getattr(core, 'recall', None)
+        if not svc:
+            raise HTTPException(503, 'Recall module is unavailable')
+        db = mem.recall_db_path(base)
+        try:
+            stats = await svc.sync_dir(db, base, force=True, strict=True)
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return {'ok': True, **stats}
+
+    @api.post('/api/agents/{aid}/recall/search')
+    async def agent_recall_search(aid: str, request: Request):
+        _, _, base = _agent_mem_root(aid, require_workspace=True)
+        svc = getattr(core, 'recall', None)
+        if not svc:
+            raise HTTPException(503, 'Recall module is unavailable')
+        body = await request.json()
+        query = str((body or {}).get('query') or '').strip() if isinstance(body, dict) else ''
+        if not query:
+            raise HTTPException(422, 'query is required')
+        k = body.get('k')
+        if k is not None:
+            if not isinstance(k, int) or isinstance(k, bool) or not 1 <= k <= 50:
+                raise HTTPException(422, 'k must be an integer between 1 and 50')
+        db = mem.recall_db_path(base)
+        try:
+            return await svc.search_dir(db, base, query, k=k, min_score=0.0, sync=True)
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
 
     @api.put('/api/agents/{aid}/memory/dream')
     async def agent_memory_dream_put(aid: str, request: Request):

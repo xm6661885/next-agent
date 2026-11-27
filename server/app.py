@@ -24,7 +24,7 @@ from .agents.migration import migrate_data
 from . import memory
 from .core import Core
 from .bridge import AgentBridge
-from . import asr, automations, builtin, channels, chat, groupchat, imagegen, workflow
+from . import asr, automations, builtin, channels, chat, groupchat, imagegen, recall, workflow
 
 VERSION = '0.2.0'
 
@@ -371,7 +371,7 @@ def create_app(data_dir=None):
         return {'ok': True}
 
     app.include_router(agents_router(core, agents))
-    for module in (builtin, channels, chat, groupchat, workflow, automations, asr, imagegen):
+    for module in (recall, builtin, channels, chat, groupchat, workflow, automations, asr, imagegen):
         module.mount(app, core)
 
     dist = Path(__file__).resolve().parents[1] / 'web' / 'dist'

@@ -13,6 +13,7 @@ from tomlkit.items import SingleKey, KeyType
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from .paths import DataDir, atomic_write
 from .memory import DEFAULT_DREAM_CRON, DEFAULT_DREAM_PROMPT, DEFAULT_MEMORY_PROMPT
+from .recall.config import ModuleRecallConfig
 from .agents.config import (
     AGENT_CLASSES, Agent, AcpAgent, AcpStdioAgent, AntigravityAgent, ClaudeAgent, ClaudeSettings, CodexAgent,
     DEFAULT_FILE_OUTPUT_PROMPT, DEFAULT_GENUI_PROMPT, DEFAULT_TITLE_PROMPT, EFFORT_VALUES, GENUI_WIDGETS, GROUPS, GenUIWidget,
@@ -176,6 +177,7 @@ class Config(BaseModel):
     builtin_mcp: dict[str, Any] = Field(default_factory=lambda: dict(BUILTIN_DEFAULTS))
     titles: Titles = Field(default_factory=Titles)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    recall: ModuleRecallConfig = Field(default_factory=ModuleRecallConfig)
 
     @field_validator('agents', mode='before')
     @classmethod
@@ -242,6 +244,12 @@ artifacts = true            # show conversation artifacts in the client
 # max_chars = 16000          # max characters of MEMORY.md injected into conversations
 # dream_cron = "0 4 * * *"   # default cron schedule when enabling Dream on an agent
 # dream_prompt = ""          # empty = built-in memory consolidation prompt
+
+[recall]
+# enabled = false            # enable semantic recall for workspace-memory agents
+# top_k = 5                  # optional override of recall.toml [retrieval]
+# min_score = 0.45
+# max_chars = 3000
 
 [[agents]]
 id = "claude"
@@ -393,6 +401,7 @@ class ConfigStore:
                 'builtin_mcp': {**dict.fromkeys(BUILTIN_TEXTS, ''), **self.config.builtin_mcp},
                 'titles': self.config.titles.model_dump(),
                 'memory': self.config.memory.model_dump(),
+                'recall': self.config.recall.model_dump(),
                 'default_title_prompt': DEFAULT_TITLE_PROMPT,
                 'default_memory_prompt': DEFAULT_MEMORY_PROMPT,
                 'default_dream_prompt': DEFAULT_DREAM_PROMPT,
@@ -410,7 +419,7 @@ class ConfigStore:
             values['builtin_mcp'].update(data['builtin_mcp'])
         sections = (('server', {'max_concurrent', 'cli_path', 'api_key', 'anthropic_base_url', 'anthropic_api_key'}),
                     ('defaults', set(Defaults.model_fields)), ('titles', set(Titles.model_fields)),
-                    ('memory', set(MemoryConfig.model_fields)))
+                    ('memory', set(MemoryConfig.model_fields)), ('recall', set(ModuleRecallConfig.model_fields)))
         for section, allowed in sections:
             if section in data:
                 if not isinstance(data[section], dict): raise ValueError(f'{section} must be an object')
@@ -432,7 +441,10 @@ class ConfigStore:
                     if key in allowed:
                         value = getattr(validated, section).model_dump(mode='json')[key]
                         if section == 'defaults' and key in ('file_output_prompt', 'genui_prompt') and data[section][key] == '': value = ''
-                        target[section][key] = value
+                        if value is None:
+                            if key in target[section]: del target[section][key]
+                        else:
+                            target[section][key] = value
         if 'builtin_mcp' in data:
             if 'builtin_mcp' not in doc: doc['builtin_mcp'] = tomlkit.table()
             for key, value in data['builtin_mcp'].items(): doc['builtin_mcp'][key] = value

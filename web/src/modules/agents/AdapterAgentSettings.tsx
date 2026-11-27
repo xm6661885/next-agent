@@ -11,12 +11,13 @@ import { ModelPicker } from '../../components/ModelPicker'
 import { EffortSlider } from '../../components/EffortSlider'
 import { DirPicker } from '../../components/DirPicker'
 import { ChannelsBlock } from '../channels/ChannelsBlock'
-import type { Agent, AgentKind, AgentModes, AgentOptions, CodexModel, ConfigForm, ConfigOption } from '../../lib/types'
+import { relTime } from '../../lib/util'
+import type { Agent, AgentKind, AgentModes, AgentOptions, CodexModel, ConfigForm, ConfigOption, RecallStatus } from '../../lib/types'
 
 const BLANK_ANTIGRAVITY: Partial<Agent> = {
   kind: 'antigravity', name: '', avatar: 'crab:blue', description: '', group: '',
   command: 'agy', args: [], env: {}, cwd: '~', process_per_session: true, sandbox: false,
-  dangerously_skip_permissions: false, add_dirs: [], system_prompt: '', memory_mode: 'off',
+  dangerously_skip_permissions: false, add_dirs: [], system_prompt: '', memory_mode: 'off', recall: false,
   config_defaults: {}, mode_default: '', mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false,
 }
 const BLANK_ACP: Partial<Agent> = {
@@ -26,13 +27,13 @@ const BLANK_ACP: Partial<Agent> = {
 }
 const BLANK_ACP_STDIO: Partial<Agent> = {
   kind: 'acp_stdio', name: '', avatar: 'crab:blue', description: '', group: '',
-  command: '', args: [], env: {}, cwd: '~', add_dirs: [], system_prompt: '', memory_mode: 'off',
+  command: '', args: [], env: {}, cwd: '~', add_dirs: [], system_prompt: '', memory_mode: 'off', recall: false,
   config_defaults: {}, mode_default: '', mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false,
 }
 const BLANK_CODEX: Partial<Agent> = {
   kind: 'codex', name: '', avatar: 'crab:blue', description: '', group: '',
   command: 'codex', args: [], env: {}, cwd: '~', model: '', effort: '',
-  mode: 'full-access', instructions: '', memory_mode: 'off', reachable: false, timestamp: false, builtin_tools: false,
+  mode: 'full-access', instructions: '', memory_mode: 'off', recall: false, reachable: false, timestamp: false, builtin_tools: false,
 }
 
 function blankFor(kind: AgentKind): Partial<Agent> {
@@ -57,6 +58,8 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
   const [models, setModels] = useState<CodexModel[]>([])
   const [dirPicker, setDirPicker] = useState(false)
   const [form, setForm] = useState<ConfigForm | null>(null)
+  const [recallStatus, setRecallStatus] = useState<RecallStatus | null>(null)
+  const [rebuilding, setRebuilding] = useState(false)
   const [mcpJson, setMcpJson] = useState('{}')
   const [mcpErr, setMcpErr] = useState('')
   const [agentsMd, setAgentsMd] = useState<{ content: string; path: string; exists: boolean } | null>(null)
@@ -64,6 +67,23 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { api.config().then(setForm).catch(() => {}) }, [])
+  useEffect(() => {
+    if (!isNew && agentId && a?.memory_mode === 'workspace') {
+      api.agentRecall(agentId).then(setRecallStatus).catch(() => setRecallStatus(null))
+    } else {
+      setRecallStatus(null)
+    }
+  }, [agentId, a?.memory_mode])
+
+  const rebuildRecall = async () => {
+    if (!agentId) return
+    setRebuilding(true)
+    try {
+      const r = await api.rebuildAgentRecall(agentId)
+      toast(`Indexed ${r.chunks} chunks`)
+      api.agentRecall(agentId).then(setRecallStatus).catch(() => {})
+    } catch (e) { toastError(e) } finally { setRebuilding(false) }
+  }
 
   useEffect(() => {
     setTested(null)
@@ -571,6 +591,33 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
                   <span class="label">Workspace memory<span class="hint">Injects &lt;cwd&gt;/memory/MEMORY.md into conversations and re-injects when memory files change.</span></span>
                   <Switch on={a.memory_mode === 'workspace'} onChange={(v) => set('memory_mode', v ? 'workspace' : 'off')} label="Workspace memory" />
                 </div>
+                {a.memory_mode === 'workspace' && (
+                  <>
+                    <div class="row">
+                      <span class="label">
+                        Semantic recall
+                        <span class="hint">
+                          {form && !form.recall?.enabled
+                            ? 'Turned off globally in Settings > Semantic recall.'
+                            : 'Retrieve related memory chunks before each turn.'}
+                        </span>
+                      </span>
+                      <Switch on={!!a.recall} disabled={!!(form && !form.recall?.enabled)} onChange={(v) => set('recall', v)} label="Semantic recall" />
+                    </div>
+                    {!isNew && recallStatus && (
+                      <div class="mem-dream-actions">
+                        <span class="fhint" style={{ margin: 0, flex: 1 }}>
+                          {recallStatus.chunks > 0
+                            ? `${recallStatus.chunks} chunk${recallStatus.chunks === 1 ? '' : 's'} · ${recallStatus.files} file${recallStatus.files === 1 ? '' : 's'}${recallStatus.updated_at ? ` · updated ${relTime(recallStatus.updated_at)}` : ''}`
+                            : 'Not indexed yet'}
+                        </span>
+                        <button type="button" class="btn small" disabled={rebuilding} onClick={rebuildRecall}>
+                          {rebuilding ? <span class="spinner" /> : <IconRefresh width={14} height={14} />} Rebuild index
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
                 {!isNew && a.memory_mode === 'workspace' && (
                   <button type="button" class="row" onClick={() => navigate({ name: 'agent-memory', agentId: agentId! })}>
                     <IconBrain width={18} height={18} class="dir-icon" />

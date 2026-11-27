@@ -1,17 +1,29 @@
-// Settings > Agents > Memory: workspace memory prompt, injection limits and Dream defaults (agents.toml [memory]).
+// Settings > Agents > Memory: workspace memory prompt, injection limits, Dream defaults, and semantic recall overrides.
 
+import { Switch } from '../../../components/ui'
+import { IconBrain } from '../../../components/icons'
+import { navigate } from '../../../lib/router'
 import { SettingsFrame, useConfigForm } from '../../settings/Frame'
 import type { ConfigForm } from '../../../lib/types'
 
 type Mem = ConfigForm['memory']
+type Rec = ConfigForm['recall']
 
 export function AgentMemorySettings({ title }: { title: string }) {
   const { form, setForm, dirty, saving, save } = useConfigForm()
   const m = form?.memory
+  const r = form?.recall
   const set = <K extends keyof Mem>(k: K, v: Mem[K]) => setForm((f) => f && { ...f, memory: { ...f.memory, [k]: v } })
+  const setRec = <K extends keyof Rec>(k: K, v: Rec[K]) => setForm((f) => f && { ...f, recall: { ...f.recall, [k]: v } })
+  const optNum = (raw: string) => {
+    const s = raw.trim()
+    if (!s) return null
+    const n = Number(s)
+    return Number.isFinite(n) ? n : null
+  }
 
   return (
-    <SettingsFrame title={title} dirty={dirty} saving={saving} onSave={() => form && save({ memory: form.memory })}>
+    <SettingsFrame title={title} dirty={dirty} saving={saving} onSave={() => form && save({ memory: form.memory, recall: form.recall })}>
       {!m ? <div class="skeleton" style={{ height: '320px', borderRadius: '20px' }} /> : <>
         <span class="fhint" style={{ display: 'block', padding: '0 4px' }}>
           Applies to agents using Workspace memory (&lt;cwd&gt;/memory/). Whenever MEMORY.md or the memory file list changes, the updated memory context is re-injected automatically.
@@ -72,6 +84,37 @@ export function AgentMemorySettings({ title }: { title: string }) {
             )}
           </label>
         </div>
+
+        {r && <>
+          <div class="group-title">Semantic recall</div>
+          <div class="group">
+            <div class="row">
+              <span class="label">Enable for Agents<span class="hint">Required in addition to each agent's own Semantic recall toggle (workspace memory only)</span></span>
+              <Switch on={r.enabled} onChange={(v) => setRec('enabled', v)} label="Enable semantic recall for Agents" />
+            </div>
+            <div class="field-row">
+              <label class="field" style={{ flex: 1 }}>
+                <span class="flabel">Top K override</span>
+                <input class="input mono" type="number" min={1} max={50} placeholder="Default" value={r.top_k ?? ''}
+                  onInput={(e) => setRec('top_k', optNum((e.target as HTMLInputElement).value))} />
+              </label>
+              <label class="field" style={{ flex: 1 }}>
+                <span class="flabel">Min score override</span>
+                <input class="input mono" type="number" min={-1} max={1} step={0.05} placeholder="Default" value={r.min_score ?? ''}
+                  onInput={(e) => setRec('min_score', optNum((e.target as HTMLInputElement).value))} />
+              </label>
+              <label class="field" style={{ flex: 1 }}>
+                <span class="flabel">Max chars override</span>
+                <input class="input mono" type="number" min={200} max={50000} step={200} placeholder="Default" value={r.max_chars ?? ''}
+                  onInput={(e) => setRec('max_chars', optNum((e.target as HTMLInputElement).value))} />
+              </label>
+            </div>
+            <button type="button" class="row" onClick={() => navigate({ name: 'settings-section', module: 'recall', section: 'recall' })}>
+              <IconBrain width={18} height={18} class="dir-icon" />
+              <span class="label">Global Semantic recall settings<span class="hint">Configure the shared embedding API, model, and defaults</span></span>
+            </button>
+          </div>
+        </>}
       </>}
     </SettingsFrame>
   )

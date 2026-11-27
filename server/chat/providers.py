@@ -4,6 +4,7 @@ from html import escape
 import json
 from pathlib import Path
 import httpx
+from ..recall.service import format_block
 
 
 class ProviderError(Exception):
@@ -77,7 +78,10 @@ def history(items, format):
         kind = item['kind']
         if kind=='user':
             flush()
-            blocks = [{'type': 'text', 'text': item['text']}] if item['text'] else []
+            recall = item.get('recall')
+            recall_block = format_block(recall['hits']) if isinstance(recall, dict) and recall.get('hits') else ''
+            user_text = f"{recall_block}\n\n{item['text']}" if (recall_block and item['text']) else (recall_block or item['text'])
+            blocks = [{'type': 'text', 'text': user_text}] if user_text else []
             for a in item.get('attachments', []):
                 if a.get('is_text'):
                     text = Path(a['path']).read_bytes().decode('utf-8')

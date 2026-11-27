@@ -18,6 +18,7 @@ import { ChatConn } from './conn'
 import { Composer } from './Composer'
 import { ToolCard } from './tools'
 import { CopyAct, Act, MsgHead, ThinkingCard, Versions } from './messages'
+import { RecallBlock } from './RecallBlock'
 import { UserAvatar } from '../profile'
 import { mathVersion, renderMarkdown, renderStreaming } from './markdown'
 import { clearFade, fadeTail, makeFollower, newFade, unwrapFade } from './fade'
@@ -401,6 +402,7 @@ function UserBubble({ it, onMenu, onFile }: { it: UserItem; onMenu: (u: UserItem
   const endPress = () => clearTimeout(press.current.timer)
   return (
     <div class={`msg-user ${it.pending ? 'pending' : ''}`}>
+      <RecallBlock recall={it.recall} />
       {images.length > 0 && (
         <div class="msg-images">
           {images.map((a, i) => (

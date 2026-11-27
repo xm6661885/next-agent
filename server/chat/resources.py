@@ -76,6 +76,9 @@ class Resources:
     def memory_path(self, aid):
         return self.root / 'memory' / (aid+'.json')
 
+    def recall_db_path(self, aid):
+        return self.root / 'memory' / (aid+'.recall.db')
+
     def memories(self, aid):
         path = self.memory_path(aid)
         return json.loads(path.read_text()) if path.exists() else []
@@ -85,7 +88,7 @@ class Resources:
 
     def add_memory(self, aid, text, source):
         records = self.memories(aid)
-        if len(records)>=200: raise HTTPException(409, 'At most 200 memories per assistant')
+        if len(records)>=2000: raise HTTPException(409, 'At most 2000 memories per assistant')
         record = dict(id=uuid4().hex, text=text, created_at=now(), updated_at=now(), source=source)
         self.save_memories(aid, records+[record])
         return record
@@ -106,3 +109,6 @@ class Resources:
     def delete_assistant(self, aid):
         shutil.rmtree(self.root / 'assistants' / aid, ignore_errors=True)
         self.memory_path(aid).unlink(missing_ok=True)
+        db = self.recall_db_path(aid)
+        for suffix in ('', '-wal', '-shm'):
+            Path(str(db) + suffix).unlink(missing_ok=True)

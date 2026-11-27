@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 from ..tomlstore import TomlFile
+from ..recall.config import ModuleRecallConfig
 
 Effort = Literal['off', 'low', 'medium', 'high', 'max']
 
@@ -44,6 +45,7 @@ class DefaultAssistant(Settings):
     description: str = ''
     files: bool = True
     memory: bool = False
+    recall: bool = False
     mcp: list[str] = Field(default_factory=list)
 
 
@@ -85,6 +87,7 @@ class ChatConfig(BaseModel):
     titles: Titles = Field(default_factory=Titles)
     files: Switch = Field(default_factory=Switch)
     memory: Switch = Field(default_factory=Switch)
+    recall: ModuleRecallConfig = Field(default_factory=ModuleRecallConfig)
     profile: Profile = Field(default_factory=Profile)
     providers: list[Provider] = Field(default_factory=list)
     mcp_servers: dict[str, McpServer] = Field(default_factory=dict)
@@ -120,6 +123,9 @@ enabled = true
 [memory]
 enabled = true
 
+[recall]
+enabled = false
+
 [profile]
 name = "You"
 avatar = ""
@@ -130,6 +136,7 @@ avatar = "crab:gray"
 description = ""
 files = true
 memory = false
+recall = false
 model = ""
 effort = ""
 system_prompt = ""

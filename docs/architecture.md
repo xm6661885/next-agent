@@ -17,6 +17,7 @@ is the core (auth, paths, TOML store helpers, global event feed) and a few narro
 | Automations | `server/automations/` | `web/src/modules/automations` | `data/config/automations.toml` | `data/automations/` |
 | Speech to text | `server/asr/` | More tab | `data/config/asr.toml` | `data/asr/` |
 | Image generation | `server/imagegen/` | More tab | `data/config/imagegen.toml` | `data/imagegen/` |
+| Semantic recall | `server/recall/` (`core.recall`) | `web/src/modules/recall` (Settings) + `RecallBlock.tsx` per chat copy | `data/config/recall.toml` | `<cwd>/memory/.recall.db`, `data/chat/memory/<aid>.recall.db` |
 | Settings / More | `/api/settings/*` in `server/app.py` | `web/src/modules/settings`, `web/src/modules/more` | all of the above | |
 
 ## Shared Claude CLI
@@ -43,7 +44,7 @@ live in `web/src/components`.
 
 ## Contracts
 - `docs/protocol.md`: core + unified Agents REST/WS, config layout, settings API.
-- `docs/protocol-acp-agent.md`, `docs/protocol-channels.md`, `docs/protocol-groupchat.md`, `docs/protocol-chat.md`, `docs/protocol-workflow.md`, `docs/protocol-automations.md`, `docs/protocol-apps.md`, `docs/builtin-mcp.md`.
+- `docs/protocol-acp-agent.md`, `docs/protocol-channels.md`, `docs/protocol-groupchat.md`, `docs/protocol-chat.md`, `docs/protocol-recall.md`, `docs/protocol-workflow.md`, `docs/protocol-automations.md`, `docs/protocol-apps.md`, `docs/builtin-mcp.md`.
 
 ## AgentBridge (`server/bridge.py`, `core.bridge`)
 Runs work on Agents-module sessions for other modules through the unified `AgentManager` (`server/agents/manager.py`).

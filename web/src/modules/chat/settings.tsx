@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'preact/hooks'
 import { chatVersion, toast, toastError } from '../../lib/store'
 import { SecretInput, Segmented, Sheet, Switch, confirmDialog, promptDialog } from '../../components/ui'
-import { IconPlus, IconTrash, IconBolt, IconRefresh } from '../../components/icons'
+import { IconPlus, IconTrash, IconBolt, IconBrain, IconRefresh } from '../../components/icons'
+import { navigate } from '../../lib/router'
 import { Spark } from '../../components/crab'
 import { SettingsFrame } from '../settings/Frame'
 import { EFFORTS, chatApi, modelLabel, type ChatConfig, type McpServer, type Provider } from './api'
@@ -224,8 +225,16 @@ const TITLE_PROMPT = 'Write only a short title for this conversation, at most 30
 
 export function ChatFiles({ title }: { title: string }) {
   const { cfg, setCfg, dirty, saving, save } = useChatConfig()
+  const optNum = (raw: string) => {
+    const s = raw.trim()
+    if (!s) return null
+    const n = Number(s)
+    return Number.isFinite(n) ? n : null
+  }
+  const setRec = (k: 'enabled' | 'top_k' | 'min_score' | 'max_chars', v: any) =>
+    setCfg((c) => c && { ...c, recall: { ...(c.recall || { enabled: false, top_k: null, min_score: null, max_chars: null }), [k]: v } })
   return (
-    <SettingsFrame title={title} dirty={dirty} saving={saving} onSave={() => cfg && save({ files: cfg.files, memory: cfg.memory })}>
+    <SettingsFrame title={title} dirty={dirty} saving={saving} onSave={() => cfg && save({ files: cfg.files, memory: cfg.memory, recall: cfg.recall })}>
       {!cfg ? <Skeleton /> : <>
         <div class="group">
           <div class="row"><span class="label">Files<span class="hint">Assistants can keep text files and read them in chats, and chats accept text file attachments</span></span>
@@ -234,6 +243,30 @@ export function ChatFiles({ title }: { title: string }) {
             <Switch on={cfg.memory.enabled} onChange={(v) => setCfg({ ...cfg, memory: { enabled: v } })} label="Memory" /></div>
         </div>
         <p class="fhint" style={{ padding: '8px 4px 0' }}>These are global switches. Each assistant also has its own Files and Memory switches, and a feature is on only when both are on. Existing files and memory stay saved while a switch is off.</p>
+
+        <div class="group-title">Semantic recall</div>
+        <div class="group">
+          <div class="row"><span class="label">Enable for Chat<span class="hint">Assistants with Memory and Semantic recall on retrieve relevant memories per turn once they exceed 30 entries</span></span>
+            <Switch on={!!cfg.recall?.enabled} onChange={(v) => setRec('enabled', v)} label="Enable semantic recall for Chat" /></div>
+          <div class="field-row">
+            <label class="field" style={{ flex: 1 }}><span class="flabel">Top K override</span>
+              <input class="input mono" type="number" min={1} max={50} placeholder="Default" value={cfg.recall?.top_k ?? ''}
+                onInput={(e) => setRec('top_k', optNum(val(e)))} />
+            </label>
+            <label class="field" style={{ flex: 1 }}><span class="flabel">Min score override</span>
+              <input class="input mono" type="number" min={-1} max={1} step={0.05} placeholder="Default" value={cfg.recall?.min_score ?? ''}
+                onInput={(e) => setRec('min_score', optNum(val(e)))} />
+            </label>
+            <label class="field" style={{ flex: 1 }}><span class="flabel">Max chars override</span>
+              <input class="input mono" type="number" min={200} max={50000} step={200} placeholder="Default" value={cfg.recall?.max_chars ?? ''}
+                onInput={(e) => setRec('max_chars', optNum(val(e)))} />
+            </label>
+          </div>
+          <button type="button" class="row" onClick={() => navigate({ name: 'settings-section', module: 'recall', section: 'recall' })}>
+            <IconBrain width={18} height={18} class="dir-icon" />
+            <span class="label">Global Semantic recall settings<span class="hint">Configure the shared embedding API, model, and defaults</span></span>
+          </button>
+        </div>
       </>}
     </SettingsFrame>
   )

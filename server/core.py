@@ -15,6 +15,7 @@ class Core:
     claude: Callable           # claude() -> ServerConfig with cli_path, max_concurrent, anthropic_base_url, anthropic_api_key
     version: str = ''
     bridge: Any = None         # AgentBridge (server/bridge.py), set after the Agents module is up
+    recall: Any = None         # RecallService (server/recall/), set by recall.mount()
     modules: dict = field(default_factory=dict)   # name -> object a module chooses to expose (e.g. 'agents': AgentManager)
     hello: list = field(default_factory=list)     # callables returning extra keys for the /ws/events hello message
     prompts: list = field(default_factory=list)   # fn(module 'agents'|'chat', agent/assistant id, session dict) -> str

@@ -15,6 +15,7 @@ import { AutomationsSettings } from '../automations/Settings'
 import { WorkflowSettings } from '../workflow/settings'
 import { AsrSettings } from '../asr/Settings'
 import { ImagegenSettings } from '../imagegen/Settings'
+import { RecallSettings } from '../recall/Settings'
 import { IconMic } from '../../components/icons-apps'
 import { GeneralSettings, RawFiles } from './General'
 import { MODULES, type Icon } from './modules'
@@ -34,6 +35,7 @@ export const SECTIONS: Section[] = [
   { key: 'agent-titles', module: 'agents', title: 'Titles', hint: 'Generate session titles with a model', icon: IconPencilLine, Component: AgentTitlesSettings },
   { key: 'agent-memory', module: 'agents', title: 'Memory', hint: 'Workspace memory prompt, limits and Dream defaults', icon: IconBrain, Component: AgentMemorySettings },
   { key: 'builtin-mcp', module: 'agents', title: 'Built-in tools', hint: 'Conversation history, agent collaboration', icon: IconBolt, Component: BuiltinMcpSettings },
+  { key: 'recall', module: 'recall', title: 'Semantic recall', hint: 'Embedding API, retrieval thresholds, chunking', icon: IconBrain, Component: RecallSettings },
   { key: 'channels', module: 'channels', title: 'Channels', hint: 'Telegram bots that talk to an agent or assistant', icon: IconChannel, Component: ChannelsSettings },
   { key: 'automations', module: 'automations', title: 'Tasks and webhooks', hint: 'Scripts directory, interpreters, webhook secret', icon: IconAutomation, Component: AutomationsSettings },
   { key: 'workflow', module: 'workflow', title: 'Workflow', hint: 'Run history, plugins, environment, API keys', icon: IconLayers, Component: WorkflowSettings },
