@@ -23,7 +23,7 @@ export function GeneralSettings({ title }: { title: string }) {
           <label class="field"><span class="flabel">External API key</span>
             <SecretInput value={form.server.api_key ?? ''} placeholder="Empty disables the API" label="API key"
               onInput={(v) => setForm({ ...form, server: { ...form.server, api_key: v } })} />
-            <span class="fhint">GET /api/external/send?prompt=...&amp;agent_id=...&amp;key=... starts a new session. Messages to one agent run one at a time.</span>
+            <span class="fhint">GET/POST /api/external/send?prompt=...&amp;agent_id=...&amp;key=... sends a message to an agent (one at a time per agent). GET/POST /api/external/asr?base64=...&amp;key=... (or POST audio file) returns plain-text speech-to-text.</span>
           </label>
         </div>
       )}

@@ -64,7 +64,7 @@ function More() {
             </button>
             <button class="more-card press rise" style={{ '--i': 3 }} onClick={() => navigate({ name: 'memory' })}>
               <span class="more-icon"><IconBrain /></span>
-              <span class="more-text"><span class="n">Claude Code Memory</span><span class="p">Memory files of Claude Code agents</span></span>
+              <span class="more-text"><span class="n">Memory</span><span class="p">Workspace and Claude Code memory files</span></span>
               <IconChevron class="more-chev" />
             </button>
             <button class="more-card about-card press rise" style={{ '--i': 3 }} onClick={() => navigate({ name: 'about' })}>

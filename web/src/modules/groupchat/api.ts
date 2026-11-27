@@ -3,7 +3,7 @@
 import { request } from '../../lib/api'
 import type { Route } from '../../lib/router'
 
-export type Mode = 'mention' | 'sequential' | 'parallel' | 'free'
+export type Mode = 'host' | 'mention' | 'sequential' | 'parallel' | 'free'
 export type MemberKind = 'agent' | 'assistant'
 export interface Field { key: string; label: string; kind: string; placeholder?: string }
 export interface Platform { type: string; label: string; fields: Field[] }
@@ -44,13 +44,19 @@ export type WsEvent =
 const enc = encodeURIComponent
 const g = (gid: string) => `/api/groupchat/${enc(gid)}`
 
+export interface HistorySummary { id: string; created_at: string; archived_at: string; title: string; count: number }
+export interface HistoryRecord extends HistorySummary { messages: Message[] }
+
 export const gcApi = {
   list: () => request<ListResp>('GET', '/api/groupchat'),
   setDefaults: (d: Partial<Defaults>) => request<Defaults>('PATCH', '/api/groupchat/defaults', d),
   create: (b: GroupBody) => request<Group>('POST', '/api/groupchat', b),
   update: (gid: string, b: GroupBody) => request<Group>('PATCH', g(gid), b),
   remove: (gid: string) => request<{ ok: boolean }>('DELETE', g(gid)),
-  reset: (gid: string) => request<{ ok: boolean }>('POST', `${g(gid)}/reset`),
+  reset: (gid: string) => request<{ ok: boolean; archived: HistorySummary | null }>('POST', `${g(gid)}/reset`),
+  history: (gid: string) => request<{ history: HistorySummary[] }>('GET', `${g(gid)}/history`),
+  historyGet: (gid: string, hid: string) => request<HistoryRecord>('GET', `${g(gid)}/history/${enc(hid)}`),
+  historyDelete: (gid: string, hid: string) => request<{ ok: boolean }>('DELETE', `${g(gid)}/history/${enc(hid)}`),
   messages: (gid: string, before: string, limit = 100) => request<{ messages: Message[]; has_more: boolean }>('GET', `${g(gid)}/messages?before=${enc(before)}&limit=${limit}`),
   send: (gid: string, text: string, attachments: string[]) => request<Message | { ok: boolean }>('POST', `${g(gid)}/messages`, { text, attachments }),
   upload: (gid: string, f: File) => { const fd = new FormData(); fd.append('file', f); return request<Attachment>('POST', `${g(gid)}/uploads`, fd) },
@@ -59,7 +65,8 @@ export const gcApi = {
 }
 
 export const MODES: { value: Mode; label: string; hint: string }[] = [
-  { value: 'mention', label: 'Mention', hint: 'The host answers; members speak when @mentioned and can hand over with @Name.' },
+  { value: 'host', label: 'Host', hint: 'The host answers; members speak when @mentioned and can hand over with @Name.' },
+  { value: 'mention', label: 'Mention', hint: 'Members only reply when @mentioned; plain messages get no reply.' },
   { value: 'sequential', label: 'Sequential', hint: 'Every member answers each message in turn, seeing the replies before it.' },
   { value: 'parallel', label: 'Parallel', hint: 'All members answer at once without seeing each other first.' },
   { value: 'free', label: 'Free', hint: 'Members discuss in rounds until everyone passes or the round limit.' },

@@ -112,7 +112,7 @@ class GroupService:
         entities = self.entities()
         room = self.rooms.get(group.id)
         def line(m):
-            tags = [KIND_LABELS[m.kind]] + (['host'] if group.mode == 'mention' and m.id == room_host(group) else [])
+            tags = [KIND_LABELS[m.kind]] + (['host'] if group.mode == 'host' and m.id == room_host(group) else [])
             bot = room.bot_status(m.id)['identity'] if room and group.platform else ''
             if bot: tags.append(f'{PLATFORMS[group.platform]} bot {bot}')
             return f'- @{self.display_name(m, entities)} ({", ".join(tags)})' + (f': {m.description}' if m.description else '')

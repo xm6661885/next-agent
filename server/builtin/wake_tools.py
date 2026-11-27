@@ -75,8 +75,9 @@ def wake_tools(builtin, caller):
         return at, a.every_minutes * 60 if a.every_minutes else None, a.cron
 
     def check_recurring_cap(skip=None):
+        dream_name = f"dream-{caller['agent_id']}"
         if sum(1 for t in service().list_wakes(caller['agent_id'])
-               if t['task_kind'] == 'recurring' and t['enabled'] and t['id'] != skip) >= MAX_RECURRING:
+               if t['task_kind'] == 'recurring' and t['enabled'] and t['id'] != skip and t.get('name') != dream_name) >= MAX_RECURRING:
             raise ValueError(f'at most {MAX_RECURRING} enabled recurring wakes per agent; cancel one first (wake_list)')
 
     async def create(a):

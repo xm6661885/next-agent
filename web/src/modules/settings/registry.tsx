@@ -1,12 +1,13 @@
 // Every settings section (the leaf pages), each owned by a module from modules.ts. Add a module's pages here; nothing else in settings needs to change.
 
 import type { JSX } from 'preact'
-import { IconImage, IconFile, IconPencilLine, IconAgents, IconAutomation, IconBolt, IconChannel, IconChat, IconCode, IconGlobe, IconLayers, IconLock, IconSettings, IconTerminal, IconTool, IconUsers } from '../../components/icons'
+import { IconBrain, IconImage, IconFile, IconPencilLine, IconAgents, IconAutomation, IconBolt, IconChannel, IconChat, IconCode, IconGlobe, IconLayers, IconLock, IconSettings, IconTerminal, IconTool, IconUsers } from '../../components/icons'
 import { ClaudeCliSettings } from '../agents/settings/ClaudeCli'
 import { DefaultsSettings } from '../agents/settings/Defaults'
 import { ModelsSettings } from '../agents/settings/Models'
 import { BuiltinMcpSettings } from '../agents/settings/BuiltinMcp'
 import { AgentTitlesSettings } from '../agents/settings/Titles'
+import { AgentMemorySettings } from '../agents/settings/MemorySettings'
 import { ChannelsSettings } from '../channels/Settings'
 import { GroupchatDefaults } from '../groupchat/Defaults'
 import { ChatProviders, ChatDefaults, ChatTitles, ChatFiles, ChatMcp } from '../chat/settings'
@@ -31,6 +32,7 @@ export const SECTIONS: Section[] = [
   { key: 'agent-defaults', module: 'agents', title: 'Agent defaults', hint: 'Model, permissions, prompts, sleep', icon: IconAgents, Component: DefaultsSettings },
   { key: 'agent-models', module: 'agents', title: 'Models and pricing', hint: 'Custom model IDs and token prices', icon: IconCode, Component: ModelsSettings },
   { key: 'agent-titles', module: 'agents', title: 'Titles', hint: 'Generate session titles with a model', icon: IconPencilLine, Component: AgentTitlesSettings },
+  { key: 'agent-memory', module: 'agents', title: 'Memory', hint: 'Workspace memory prompt, limits and Dream defaults', icon: IconBrain, Component: AgentMemorySettings },
   { key: 'builtin-mcp', module: 'agents', title: 'Built-in tools', hint: 'Conversation history, agent collaboration', icon: IconBolt, Component: BuiltinMcpSettings },
   { key: 'channels', module: 'channels', title: 'Channels', hint: 'Telegram bots that talk to an agent or assistant', icon: IconChannel, Component: ChannelsSettings },
   { key: 'automations', module: 'automations', title: 'Tasks and webhooks', hint: 'Scripts directory, interpreters, webhook secret', icon: IconAutomation, Component: AutomationsSettings },

@@ -20,11 +20,16 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest==8.4.2", "pytest-asyncio==1.2.0"]
+dev = [
+    "pytest==8.4.2",
+    "pytest-asyncio==1.2.0",
+    "pytest-xdist>=3.8.0",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+addopts = "-n 3 --dist worksteal"
 
 [build-system]
 requires = ["hatchling"]

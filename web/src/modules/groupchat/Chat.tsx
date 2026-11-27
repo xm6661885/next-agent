@@ -2,13 +2,13 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { back, navigate } from '../../lib/router'
-import { groupchatVersion, toastError } from '../../lib/store'
+import { groupchatVersion, toast, toastError } from '../../lib/store'
 import { fmtBytes, haptic, msgTime } from '../../lib/util'
 import { Spark } from '../../components/crab'
 import { BackButton, Sheet, TopBar, confirmDialog } from '../../components/ui'
 import { openViewer } from '../../components/ImageViewer'
-import { IconChevron, IconClose, IconFile, IconPaperclip, IconSend, IconSettings, IconStop } from '../../components/icons'
-import { activityLabel, gcApi, memberName, modeLabel, sessionRoute, type Attachment, type Group, type Member, type Message, type WsEvent } from './api'
+import { IconBack, IconChevron, IconClose, IconFile, IconHistory, IconPaperclip, IconRefresh, IconSend, IconSettings, IconStop, IconTrash } from '../../components/icons'
+import { activityLabel, gcApi, memberName, modeLabel, sessionRoute, type Attachment, type Group, type HistoryRecord, type HistorySummary, type Member, type Message, type WsEvent } from './api'
 import { renderMd } from './markdown'
 import { AvatarStack, MemberAvatar } from './ui'
 
@@ -24,6 +24,10 @@ export function GroupChatPage({ gid }: { gid: string }) {
   const [queue, setQueue] = useState<string[]>([])
   const [online, setOnline] = useState(true)
   const [menu, setMenu] = useState<Message | null>(null)
+  const [histOpen, setHistOpen] = useState(false)
+  const [histList, setHistList] = useState<HistorySummary[]>([])
+  const [histLoading, setHistLoading] = useState(false)
+  const [histView, setHistView] = useState<HistoryRecord | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -94,11 +98,39 @@ export function GroupChatPage({ gid }: { gid: string }) {
     if (!await confirmDialog({ title: member ? `Stop ${name}?` : 'Stop the group?', body: member ? 'Its turn ends now and it leaves the queue.' : 'The queue is cleared and every running member stops.', confirm: 'Stop', danger: true })) return
     try { await gcApi.stop(gid, member) } catch (e) { toastError(e) }
   }
+  const reset = async () => {
+    haptic()
+    if (!await confirmDialog({ title: 'Reset the conversation?', body: 'The current conversation is archived to History and the chat is cleared. Members start new sessions.', confirm: 'Reset' })) return
+    try { await gcApi.reset(gid); toast('Conversation reset') } catch (e) { toastError(e) }
+  }
+  const openHistory = async () => {
+    setHistOpen(true); setHistView(null); setHistLoading(true)
+    try { const r = await gcApi.history(gid); setHistList(r.history) }
+    catch (e) { toastError(e) } finally { setHistLoading(false) }
+  }
+  const viewHistory = async (hid: string) => {
+    setHistLoading(true)
+    try { setHistView(await gcApi.historyGet(gid, hid)) }
+    catch (e) { toastError(e) } finally { setHistLoading(false) }
+  }
+  const deleteHistory = async (hid: string, e: Event) => {
+    e.stopPropagation()
+    if (!await confirmDialog({ title: 'Delete archived conversation?', body: 'This cannot be undone.', confirm: 'Delete', danger: true })) return
+    try {
+      await gcApi.historyDelete(gid, hid)
+      setHistList((l) => l.filter((x) => x.id !== hid))
+      if (histView?.id === hid) setHistView(null)
+    } catch (err) { toastError(err) }
+  }
 
   return (
     <div class="page chat-page gc-page">
       <TopBar left={<BackButton label="" onClick={() => back({ name: 'groupchats' })} />}
-        right={<button class="icon-btn" aria-label="Group settings" onClick={() => navigate({ name: 'groupchat-settings', gid })}><IconSettings /></button>}>
+        right={<div class="gc-top-actions">
+          <button class="icon-btn" aria-label="Conversation history" title="History" onClick={openHistory}><IconHistory /></button>
+          <button class="icon-btn" aria-label="Reset conversation" title="Reset conversation" onClick={reset}><IconRefresh /></button>
+          <button class="icon-btn" aria-label="Group settings" title="Settings" onClick={() => navigate({ name: 'groupchat-settings', gid })}><IconSettings /></button>
+        </div>}>
         <button class="chat-title press" onClick={() => navigate({ name: 'groupchat-settings', gid })}>
           <AvatarStack members={members} size={26} max={4} />
           <span class="titles">
@@ -116,7 +148,7 @@ export function GroupChatPage({ gid }: { gid: string }) {
             <div class="chat-empty rise">
               <AvatarStack members={members} size={44} max={5} />
               <h2 class="serif">{group?.name || 'Group chat'}</h2>
-              <p>{group?.mode === 'mention' ? 'Use @Name to talk to a member' : modeLabel(group?.mode || '')}</p>
+              <p>{group?.mode === 'mention' ? 'Use @Name to talk to a member' : group?.mode === 'host' ? 'Message the host, or use @Name to talk to a member' : modeLabel(group?.mode || '')}</p>
             </div>
           )}
           {msgs.map((m) => <MessageView key={m.id} m={m} member={byId(m.member)} onOpen={openSession} onMenu={setMenu} />)}
@@ -147,6 +179,34 @@ export function GroupChatPage({ gid }: { gid: string }) {
             <span class="label">Copy text</span>
           </button>
         </div>}
+      </Sheet>
+      <Sheet open={histOpen} onClose={() => { setHistOpen(false); setHistView(null) }} title={histView ? histView.title : 'History'}>
+        {histLoading ? <div class="chat-loading"><Spark size={24} /></div>
+          : histView ? (
+            <div class="gc-history-view">
+              <div class="gc-history-bar">
+                <button class="btn small ghost" onClick={() => setHistView(null)}><IconBack width={16} height={16} /> Back</button>
+                <span class="gc-muted">{histView.count} message{histView.count === 1 ? '' : 's'} · {msgTime(histView.archived_at)}</span>
+              </div>
+              <div class="gc-list gc-history-msgs">
+                {histView.messages.map((m) => <MessageView key={m.id} m={m} member={byId(m.member)} onOpen={openSession} onMenu={setMenu} />)}
+              </div>
+            </div>
+          ) : !histList.length ? (
+            <div class="gc-empty" style={{ padding: '28px 16px' }}><p>No archived conversations yet.</p></div>
+          ) : (
+            <div class="group" style={{ marginTop: 0 }}>
+              {histList.map((h) => (
+                <div key={h.id} class="row">
+                  <button class="label press" style={{ textAlign: 'left' }} onClick={() => viewHistory(h.id)}>
+                    {h.title}
+                    <span class="hint">{h.count} message{h.count === 1 ? '' : 's'} · {msgTime(h.archived_at)}</span>
+                  </button>
+                  <button class="icon-btn" aria-label="Delete history" onClick={(e) => deleteHistory(h.id, e)}><IconTrash width={17} height={17} /></button>
+                </div>
+              ))}
+            </div>
+          )}
       </Sheet>
     </div>
   )

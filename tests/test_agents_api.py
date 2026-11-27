@@ -92,3 +92,40 @@ def test_options_key_ignores_session_fields():
     a=ClaudeAgentOptions(system_prompt='x',resume='r1',can_use_tool=lambda *a:None)
     assert options_key(a)==options_key(ClaudeAgentOptions(system_prompt='x',resume='r2'))
     assert options_key(a)!=options_key(ClaudeAgentOptions(system_prompt='y'))
+
+
+def test_agents_md_codex_and_antigravity(logged, tmp_path):
+    cwd_codex = tmp_path / 'codex_ws'
+    cwd_codex.mkdir()
+    cwd_agy = tmp_path / 'agy_ws'
+    cwd_agy.mkdir()
+
+    codex = logged.post('/api/agents', json={'kind': 'codex', 'name': 'Codex One', 'cwd': str(cwd_codex)}).json()
+    agy = logged.post('/api/agents', json={'kind': 'antigravity', 'name': 'Agy One', 'cwd': str(cwd_agy)}).json()
+    tcp = logged.post('/api/agents', json={'kind': 'acp', 'name': 'Remote ACP', 'host': '127.0.0.1', 'port': 9000}).json()
+
+    assert codex['capabilities']['agents_md'] is True
+    assert agy['capabilities']['agents_md'] is True
+    assert tcp['capabilities']['agents_md'] is False
+
+    # Unsupported kinds are rejected
+    assert logged.get('/api/agents/claude/agents-md').status_code == 400
+    assert logged.put('/api/agents/claude/agents-md', json={'content': 'x'}).status_code == 400
+    assert logged.get(f'/api/agents/{tcp["id"]}/agents-md').status_code == 400
+
+    # Codex: missing initially, then written and read back
+    r = logged.get(f'/api/agents/{codex["id"]}/agents-md')
+    assert r.status_code == 200
+    assert r.json() == {'content': '', 'path': str(cwd_codex.resolve() / 'AGENTS.md'), 'exists': False}
+    r = logged.put(f'/api/agents/{codex["id"]}/agents-md', json={'content': '# Codex rules\n'})
+    assert r.status_code == 200 and r.json()['exists'] is True
+    assert (cwd_codex / 'AGENTS.md').read_text() == '# Codex rules\n'
+    assert logged.get(f'/api/agents/{codex["id"]}/agents-md').json()['content'] == '# Codex rules\n'
+
+    # Antigravity: existing file read and updated
+    (cwd_agy / 'AGENTS.md').write_text('Initial rules')
+    r = logged.get(f'/api/agents/{agy["id"]}/agents-md')
+    assert r.status_code == 200 and r.json() == {'content': 'Initial rules', 'path': str(cwd_agy.resolve() / 'AGENTS.md'), 'exists': True}
+    r = logged.put(f'/api/agents/{agy["id"]}/agents-md', json={'content': 'Updated rules'})
+    assert r.status_code == 200 and (cwd_agy / 'AGENTS.md').read_text() == 'Updated rules'
+    assert logged.put(f'/api/agents/{agy["id"]}/agents-md', json={'content': 123}).status_code == 422

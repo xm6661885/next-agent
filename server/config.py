@@ -7,10 +7,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 import bcrypt
+from croniter import croniter
 import tomlkit
 from tomlkit.items import SingleKey, KeyType
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from .paths import DataDir, atomic_write
+from .memory import DEFAULT_DREAM_CRON, DEFAULT_DREAM_PROMPT, DEFAULT_MEMORY_PROMPT
 from .agents.config import (
     AGENT_CLASSES, Agent, AcpAgent, AcpStdioAgent, AntigravityAgent, ClaudeAgent, ClaudeSettings, CodexAgent,
     DEFAULT_FILE_OUTPUT_PROMPT, DEFAULT_GENUI_PROMPT, DEFAULT_TITLE_PROMPT, EFFORT_VALUES, GENUI_WIDGETS, GROUPS, GenUIWidget,
@@ -142,6 +144,26 @@ class Titles(BaseModel):
     prompt: str = ''
 
 
+class MemoryConfig(BaseModel):
+    """Workspace memory injection limits, guidance prompt, and default dream settings."""
+    model_config = ConfigDict(extra='ignore')
+    prompt: str = ''
+    max_lines: int = Field(default=200, ge=20, le=2000)
+    max_chars: int = Field(default=16000, ge=1000, le=200000)
+    dream_prompt: str = ''
+    dream_cron: str = DEFAULT_DREAM_CRON
+
+    @field_validator('dream_cron')
+    @classmethod
+    def valid_cron(cls, value):
+        value = (value or '').strip() or DEFAULT_DREAM_CRON
+        try:
+            croniter(value)
+        except Exception as exc:
+            raise ValueError('dream_cron must be a valid 5-field cron expression') from exc
+        return value
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra='ignore')
     server: ServerConfig
@@ -153,6 +175,7 @@ class Config(BaseModel):
     extensions: dict[str, Any] = Field(default_factory=dict)
     builtin_mcp: dict[str, Any] = Field(default_factory=lambda: dict(BUILTIN_DEFAULTS))
     titles: Titles = Field(default_factory=Titles)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
 
     @field_validator('agents', mode='before')
     @classmethod
@@ -178,7 +201,7 @@ port = 18793
 password_hash = "HASH"   # change via: uv run python -m server set-password
 max_concurrent = 3           # max simultaneously connected Claude CLI processes (~200 MB each)
 cli_path = ""                # empty = CLI bundled with claude-agent-sdk
-api_key = ""                 # key for /api/external/send; empty = external API disabled
+api_key = ""                 # key for /api/external/send and /api/external/asr; empty = external API disabled
 anthropic_base_url = ""      # ANTHROPIC_BASE_URL for every CLI; empty = CLI default
 anthropic_api_key = ""       # ANTHROPIC_API_KEY for every CLI; empty = CLI login
 '''
@@ -213,6 +236,13 @@ artifacts = true            # show conversation artifacts in the client
 # wake_header = ""           # empty = built-in header of woken sessions
 # mcp_url = ""               # base URL HTTP MCP agents use for built-in tools; empty = loopback on the server port
 
+[memory]
+# prompt = ""                # empty = built-in workspace memory guidance
+# max_lines = 200            # max lines of MEMORY.md injected into conversations
+# max_chars = 16000          # max characters of MEMORY.md injected into conversations
+# dream_cron = "0 4 * * *"   # default cron schedule when enabling Dream on an agent
+# dream_prompt = ""          # empty = built-in memory consolidation prompt
+
 [[agents]]
 id = "claude"
 kind = "claude"
@@ -232,7 +262,7 @@ system_prompt = ""
 claude_md = "inherit"
 setting_sources = ["user", "project", "local"]
 tools = ["*"]                # "*" = all built-in tools, [] = none
-auto_memory = true
+memory_mode = "claude"       # off | claude | workspace
 allowed_tools = []
 disallowed_tools = []
 add_dirs = []
@@ -308,6 +338,17 @@ class ConfigStore:
             if 'kind' not in entry:
                 entry['kind'] = 'claude'
                 changed = True
+            if 'auto_memory' in entry:
+                if 'memory_mode' not in entry:
+                    entry['memory_mode'] = 'claude' if entry['auto_memory'] else 'off'
+                del entry['auto_memory']
+                changed = True
+        temp = doc.get('temp_agent')
+        if temp and 'auto_memory' in temp:
+            if 'memory_mode' not in temp:
+                temp['memory_mode'] = 'claude' if temp['auto_memory'] else 'off'
+            del temp['auto_memory']
+            changed = True
         return changed
 
     def load(self):
@@ -351,7 +392,10 @@ class ConfigStore:
                 'pricing': {k: v.model_dump() for k, v in self.config.pricing.items()},
                 'builtin_mcp': {**dict.fromkeys(BUILTIN_TEXTS, ''), **self.config.builtin_mcp},
                 'titles': self.config.titles.model_dump(),
+                'memory': self.config.memory.model_dump(),
                 'default_title_prompt': DEFAULT_TITLE_PROMPT,
+                'default_memory_prompt': DEFAULT_MEMORY_PROMPT,
+                'default_dream_prompt': DEFAULT_DREAM_PROMPT,
                 'default_file_output_prompt': DEFAULT_FILE_OUTPUT_PROMPT,
                 'default_wake_guide': DEFAULT_WAKE_GUIDE,
                 'default_wake_header': DEFAULT_WAKE_HEADER,
@@ -364,8 +408,10 @@ class ConfigStore:
         if 'builtin_mcp' in data:
             if not isinstance(data['builtin_mcp'], dict): raise ValueError('builtin_mcp must be an object')
             values['builtin_mcp'].update(data['builtin_mcp'])
-        for section, allowed in (('server', {'max_concurrent', 'cli_path', 'api_key', 'anthropic_base_url', 'anthropic_api_key'}),
-                                 ('defaults', set(Defaults.model_fields)), ('titles', set(Titles.model_fields))):
+        sections = (('server', {'max_concurrent', 'cli_path', 'api_key', 'anthropic_base_url', 'anthropic_api_key'}),
+                    ('defaults', set(Defaults.model_fields)), ('titles', set(Titles.model_fields)),
+                    ('memory', set(MemoryConfig.model_fields)))
+        for section, allowed in sections:
             if section in data:
                 if not isinstance(data[section], dict): raise ValueError(f'{section} must be an object')
                 values[section].update({k: v for k, v in data[section].items() if k in allowed})
@@ -378,8 +424,7 @@ class ConfigStore:
             raise ValueError(str(exc)) from exc
         doc = tomlkit.parse(tomlkit.dumps(self.doc))
         core = tomlkit.parse(tomlkit.dumps(self.core_doc))
-        for section, allowed in (('server', {'max_concurrent', 'cli_path', 'api_key', 'anthropic_base_url', 'anthropic_api_key'}),
-                                 ('defaults', set(Defaults.model_fields)), ('titles', set(Titles.model_fields))):
+        for section, allowed in sections:
             if section in data:
                 target = core if section == 'server' else doc
                 if section not in target: target[section] = tomlkit.table()

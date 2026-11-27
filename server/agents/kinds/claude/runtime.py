@@ -445,6 +445,11 @@ class SessionRuntime:
         typ=command[0]
         try:
             if typ=='send':
+                if self.state=='idle' and self.client and self.options_key!=options_key(self._build_options_for_key()):
+                    await self._disconnect()
+                    if not await self._connect():
+                        self._reply_error(command,f'CLI connection failed: {self.connect_error}')
+                        return
                 if command[1].get('compact'): self.items.compact_requested=True
                 item_id=command[1].get('item')
                 if item_id and command[1].get('priority')=='now' and item_id in self.items.pending:

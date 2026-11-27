@@ -18,7 +18,8 @@ You are {me}, a member of the group chat "{group}" on {platform}. The other memb
 - Be concise and do not repeat what others already said.'''
 MENTION = ('To ask another member to answer, write their @Name in your reply (for example "@Name what do you think?"); '
            'they speak right after you. Only mention someone when you really want their answer.')
-MODES = {'mention': 'Members speak when @mentioned; the host answers messages that mention nobody. ' + MENTION,
+MODES = {'host': 'Members speak when @mentioned; the host answers messages that mention nobody. ' + MENTION,
+         'mention': 'Members only speak when @mentioned; plain messages get no reply. ' + MENTION,
          'sequential': 'Every member answers each user message in turn. You may address someone with @Name, but it does '
                        'not give them an extra turn.',
          'parallel': "All members answer each user message at the same time, without seeing each other's answer first. "
@@ -29,7 +30,7 @@ KIND_LABELS = {'agent': 'agent', 'assistant': 'chat assistant'}
 
 
 def room_host(group):
-    """The host member id (mention mode): `host`, else the first member."""
+    """The host member id (host mode): `host`, else the first member."""
     ids = [m.id for m in group.members]
     return group.host if group.host in ids else (ids[0] if ids else None)
 
@@ -53,11 +54,11 @@ class Group(BaseModel):
     id: str = Field(pattern=SLUG)
     name: str = ''
     enabled: bool = True
-    mode: Literal['mention', 'sequential', 'parallel', 'free'] = 'mention'
+    mode: Literal['host', 'mention', 'sequential', 'parallel', 'free'] = 'host'
     host: str = ''
     prompt: str = ''
-    max_hops: int = Field(default=0, ge=0)
-    max_rounds: int = Field(default=0, ge=0)
+    max_hops: int = Field(default=8, ge=0)
+    max_rounds: int = Field(default=3, ge=0)
     platform: Literal['', 'telegram'] = ''
     chat_id: str = ''
     allow_from: list[str] = Field(default_factory=list)
@@ -89,8 +90,8 @@ class Group(BaseModel):
 class Defaults(BaseModel):
     model_config = ConfigDict(extra='forbid')
     prompt: str = ''
-    max_hops: int = Field(default=8, ge=1)
-    max_rounds: int = Field(default=3, ge=1)
+    max_hops: int = Field(default=8, ge=0)
+    max_rounds: int = Field(default=3, ge=0)
 
 
 class GroupChatConfig(BaseModel):
@@ -108,7 +109,7 @@ class GroupChatConfig(BaseModel):
 
 TEMPLATE = '''# Group chats: several members (kind agent | assistant) talk with the user in one conversation.
 # [defaults] prompt ("" = built-in), max_hops, max_rounds.
-# [[groups]] id, name, enabled, mode (mention | sequential | parallel | free), host, prompt, max_hops, max_rounds,
+# [[groups]] id, name, enabled, mode (host | mention | sequential | parallel | free), host, prompt, max_hops, max_rounds,
 # platform ("" | telegram), chat_id, allow_from, and [[groups.members]] id, kind, ref, name, description,
 # session_id, with a [groups.members.bot] table when platform is set (telegram: token,
 # proxy). See docs/protocol-groupchat.md.

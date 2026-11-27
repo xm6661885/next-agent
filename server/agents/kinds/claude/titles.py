@@ -1,4 +1,4 @@
-"""Auto titles for Claude agent sessions via an OpenAI-compatible chat completions API (agents.toml [titles])."""
+"""Auto titles for agent sessions via an OpenAI-compatible chat completions API (agents.toml [titles])."""
 import httpx
 from ...config import DEFAULT_TITLE_PROMPT
 
@@ -17,4 +17,4 @@ async def generate(settings, text):
         res.raise_for_status()
         title = res.json()['choices'][0]['message']['content'] or ''
     if '</think>' in title: title = title.rsplit('</think>', 1)[1]
-    return ' '.join(title.split()).strip('"\'“”‘’#*').strip()[:30]
+    return ' '.join(title.split()).strip('"\'“”‘’#*').strip()[:15]

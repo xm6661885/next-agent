@@ -7,7 +7,7 @@ import { TEMP_AGENT, back, entryKey, navigate, wide } from '../../lib/router'
 import { DirPicker } from '../../components/DirPicker'
 import { Avatar, Spark } from '../../components/crab'
 import { BackButton, Sheet, TopBar, confirmDialog, promptDialog, useScrolled } from '../../components/ui'
-import { IconCheck, IconCheckAll, IconChat, IconClose, IconEdit, IconFork, IconImport, IconMoon, IconMore, IconPlus, IconSearch, IconSettings, IconTrash } from '../../components/icons'
+import { IconBrain, IconCheck, IconCheckAll, IconChat, IconClose, IconEdit, IconFork, IconImport, IconMoon, IconMore, IconPlus, IconRefresh, IconSearch, IconSettings, IconTrash } from '../../components/icons'
 import { fmtCost, haptic, relTime, shortPath } from '../../lib/util'
 import type { Agent, Importable, SearchHit, Session } from '../../lib/types'
 import { kindLabel } from './Home'
@@ -100,6 +100,7 @@ export function AgentPage({ agentId }: { agentId: string }) {
   const toggleAll = () => setSelected(allShownSelected ? new Set() : new Set(shown.map((s) => s.id)))
   const isClaude = isTemp || !agent?.kind || agent.kind === 'claude'
   const canImport = !isTemp && (isClaude || !!agent?.capabilities?.importable)
+  const canMemory = !isTemp && agent?.capabilities?.local_cwd !== false && (agent?.memory_mode ?? (isClaude ? 'claude' : 'off')) !== 'off'
   const removeSelected = async () => {
     const ids = [...(selected || [])]
     if (!ids.length) return
@@ -140,6 +141,14 @@ export function AgentPage({ agentId }: { agentId: string }) {
     const t = await promptDialog({ title: 'Rename conversation', value: s.title, confirm: 'Rename' })
     if (t === null || !t.trim()) return
     try { await api.updateSession(s.id, { title: t.trim() }); loadSessions() } catch (e) { toastError(e) }
+  }
+  const retitle = async (s: Session) => {
+    setMenuFor(null)
+    try {
+      const n = await api.retitleSession(s.id)
+      setSessions((l) => (l || []).map((x) => (x.id === n.id ? n : x)))
+      toast('Title updated')
+    } catch (e) { toastError(e) }
   }
   const fork = async (s: Session) => {
     setMenuFor(null)
@@ -186,6 +195,7 @@ export function AgentPage({ agentId }: { agentId: string }) {
         <TopBar scrolled={scrolled}
           left={<BackButton label="Agents" onClick={() => wide.value ? navigate({ name: 'home' }) : back()} />}
           right={<>
+            {canMemory && <button class="icon-btn" aria-label="Memory" onClick={() => navigate({ name: 'agent-memory', agentId })}><IconBrain /></button>}
             <button class="icon-btn" aria-label="Mark all as read" disabled={!merged.some((s) => s.unread)} onClick={markAllRead}><IconCheckAll /></button>
             <button class="icon-btn" aria-label="Agent settings" onClick={() => navigate({ name: 'agent-settings', agentId })}><IconSettings /></button>
           </>}>
@@ -265,6 +275,7 @@ export function AgentPage({ agentId }: { agentId: string }) {
         {menuFor && (
           <div class="menu">
             <button onClick={() => rename(menuFor)}><IconEdit /> Rename</button>
+            <button onClick={() => retitle(menuFor)}><IconRefresh /> Regenerate title</button>
             {isClaude && <button onClick={() => fork(menuFor)}><IconFork /> Fork into a new chat</button>}
             {menuFor.state !== 'offline' && <button onClick={() => sleep(menuFor)}><IconMoon /> Put to sleep (idle)</button>}
             <button onClick={() => startSelect(menuFor)}><IconCheck /> Select multiple</button>

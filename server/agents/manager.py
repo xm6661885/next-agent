@@ -230,6 +230,11 @@ class AgentManager:
                 for key in GROUPS.get(group, ()):
                     if key in entry: del entry[key]
         self.config.save()
+        if getattr(agent, 'memory_mode', 'off') == 'workspace' and getattr(updated, 'memory_mode', 'off') != 'workspace':
+            auto = self.core.modules.get('automations') if self.core else None
+            if auto:
+                try: auto.disable_dream(aid)
+                except ValueError: pass
         await self._agent_changed(aid)
         return self.agent_view(self.agent(aid))
 
@@ -237,6 +242,10 @@ class AgentManager:
         if aid == TEMP_AGENT:
             raise HTTPException(400, 'Temporary agent cannot be deleted')
         agent = self.agent(aid)
+        auto = self.core.modules.get('automations') if self.core else None
+        if auto:
+            try: auto.disable_dream(aid)
+            except ValueError: pass
         for sid, session in list(self.store.sessions.items()):
             if session['agent_id'] == aid:
                 await self.delete_session(sid)

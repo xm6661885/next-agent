@@ -6,7 +6,7 @@ import { agentsVersion, toast, toastError } from '../../lib/store'
 import { back, navigate } from '../../lib/router'
 import { Avatar, CRAB_COLORS, Crab, Spark } from '../../components/crab'
 import { BackButton, SecretInput, Segmented, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
-import { IconBolt, IconRefresh, IconTrash } from '../../components/icons'
+import { IconBolt, IconBrain, IconRefresh, IconTrash } from '../../components/icons'
 import { ModelPicker } from '../../components/ModelPicker'
 import { EffortSlider } from '../../components/EffortSlider'
 import { DirPicker } from '../../components/DirPicker'
@@ -16,7 +16,7 @@ import type { Agent, AgentKind, AgentModes, AgentOptions, CodexModel, ConfigForm
 const BLANK_ANTIGRAVITY: Partial<Agent> = {
   kind: 'antigravity', name: '', avatar: 'crab:blue', description: '', group: '',
   command: 'agy', args: [], env: {}, cwd: '~', process_per_session: true, sandbox: false,
-  dangerously_skip_permissions: false, add_dirs: [], system_prompt: '',
+  dangerously_skip_permissions: false, add_dirs: [], system_prompt: '', memory_mode: 'off',
   config_defaults: {}, mode_default: '', mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false,
 }
 const BLANK_ACP: Partial<Agent> = {
@@ -26,13 +26,13 @@ const BLANK_ACP: Partial<Agent> = {
 }
 const BLANK_ACP_STDIO: Partial<Agent> = {
   kind: 'acp_stdio', name: '', avatar: 'crab:blue', description: '', group: '',
-  command: '', args: [], env: {}, cwd: '~', add_dirs: [], system_prompt: '',
+  command: '', args: [], env: {}, cwd: '~', add_dirs: [], system_prompt: '', memory_mode: 'off',
   config_defaults: {}, mode_default: '', mcp_servers: {}, builtin_mcp: {}, reachable: false, timestamp: false,
 }
 const BLANK_CODEX: Partial<Agent> = {
   kind: 'codex', name: '', avatar: 'crab:blue', description: '', group: '',
   command: 'codex', args: [], env: {}, cwd: '~', model: '', effort: '',
-  mode: 'full-access', instructions: '', reachable: false, timestamp: false, builtin_tools: false,
+  mode: 'full-access', instructions: '', memory_mode: 'off', reachable: false, timestamp: false, builtin_tools: false,
 }
 
 function blankFor(kind: AgentKind): Partial<Agent> {
@@ -59,6 +59,8 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
   const [form, setForm] = useState<ConfigForm | null>(null)
   const [mcpJson, setMcpJson] = useState('{}')
   const [mcpErr, setMcpErr] = useState('')
+  const [agentsMd, setAgentsMd] = useState<{ content: string; path: string; exists: boolean } | null>(null)
+  const [mdDirty, setMdDirty] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { api.config().then(setForm).catch(() => {}) }, [])
@@ -67,6 +69,8 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
     setTested(null)
     setCachedOpts({ config_options: [], modes: null, updated_at: null })
     setRefreshErr('')
+    setAgentsMd(null)
+    setMdDirty(false)
     if (!isNew) {
       api.agent(agentId!).then((x) => {
         setA(x)
@@ -77,6 +81,9 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
           api.agentOptions(agentId!).then(setCachedOpts).catch(() => {})
         }
         if (x.kind === 'codex') api.agentModels(agentId!).then(setModels).catch(() => {})
+        if (x.kind === 'codex' || x.kind === 'antigravity') {
+          api.getAgentsMd(agentId!).then(setAgentsMd).catch(() => setAgentsMd(null))
+        }
       }).catch(toastError)
     } else {
       const k = initialKind && initialKind !== 'claude' ? initialKind : 'antigravity'
@@ -110,11 +117,15 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
   const isStdio = kind === 'acp_stdio' || kind === 'antigravity'
   const isTcpAcp = kind === 'acp'
   const isCodex = kind === 'codex'
+  const supportsAgentsMd = isAntigravity || isCodex
+  const cwdChanged = !isNew && !!orig && (() => {
+    try { return (JSON.parse(orig).cwd || '') !== (a.cwd || '') } catch { return false }
+  })()
 
   const mcpDirty = isAcpLike && (() => {
     try { return JSON.stringify(JSON.parse(mcpJson.trim() || '{}')) !== JSON.stringify((JSON.parse(orig || '{}') as any).mcp_servers || {}) } catch { return true }
   })()
-  const dirty = isNew || JSON.stringify(a) !== orig || mcpDirty
+  const dirty = isNew || JSON.stringify(a) !== orig || mcpDirty || mdDirty
 
   const save = async () => {
     if (!a.name?.trim()) return toast('Give the agent a name', 'error')
@@ -127,13 +138,19 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
     setSaving(true)
     try {
       const saved = isNew ? await api.createAgent(body) : await api.updateAgent(agentId!, body)
+      if (!isNew && supportsAgentsMd && mdDirty && agentsMd && !cwdChanged) {
+        await api.putAgentsMd(saved.id, agentsMd.content)
+      }
       agentsVersion.value++
       toast(isNew ? 'Agent added' : 'Saved')
       if (isNew) navigate({ name: 'agent', agentId: saved.id }, { replace: true })
       else {
-        setA(saved); setOrig(JSON.stringify(saved))
+        setA(saved); setOrig(JSON.stringify(saved)); setMdDirty(false)
         if (saved.kind === 'acp' || saved.kind === 'acp_stdio' || saved.kind === 'antigravity') {
           setMcpJson(JSON.stringify(saved.mcp_servers || {}, null, 2))
+        }
+        if (saved.kind === 'codex' || saved.kind === 'antigravity') {
+          api.getAgentsMd(saved.id).then(setAgentsMd).catch(() => {})
         }
       }
     } catch (e) { toastError(e) } finally { setSaving(false) }
@@ -215,6 +232,28 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
     }
     set('env', env)
   }
+
+  const agentsMdField = supportsAgentsMd && (
+    <div class="field"><span class="flabel">AGENTS.md</span>
+      <span class="fhint">
+        {isCodex
+          ? 'Edits AGENTS.md in the working directory, read automatically by Codex CLI.'
+          : 'Edits AGENTS.md in the working directory, read automatically by Antigravity CLI.'}
+      </span>
+      {isNew ? (
+        <span class="fhint">You can edit AGENTS.md after creating the agent.</span>
+      ) : agentsMd && !cwdChanged ? (
+        <>
+          <textarea class="textarea mono md-editor" rows={10} value={agentsMd.content} spellcheck={false}
+            placeholder="# Instructions for this agent"
+            onInput={(e) => { setAgentsMd({ ...agentsMd, content: (e.target as HTMLTextAreaElement).value }); setMdDirty(true) }} />
+          <span class="fhint mono-hint">{agentsMd.path}{agentsMd.exists ? '' : ' (will be created)'}</span>
+        </>
+      ) : cwdChanged ? (
+        <span class="fhint">Save to switch working directory, then edit AGENTS.md here.</span>
+      ) : null}
+    </div>
+  )
 
   return (
     <div class="page">
@@ -370,6 +409,7 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
             <>
               <div class="group-title">Instructions</div>
               <div class="group">
+                {agentsMdField}
                 <label class="field"><span class="flabel">System prompt</span>
                   <textarea class="input" rows={4} value={a.system_prompt || ''} placeholder="Optional system instructions for this agent"
                     onInput={(e) => set('system_prompt', (e.target as HTMLTextAreaElement).value)} />
@@ -514,10 +554,29 @@ export function AdapterAgentSettings({ agentId, initialKind }: { agentId?: strin
 
               <div class="group-title">Instructions</div>
               <div class="group">
+                {agentsMdField}
                 <label class="field"><span class="flabel">Developer instructions</span>
                   <textarea class="input" rows={6} value={a.instructions} placeholder="Custom instructions for this agent"
                     onInput={(e) => set('instructions', (e.target as HTMLTextAreaElement).value)} />
                 </label>
+              </div>
+            </>
+          )}
+
+          {!isTcpAcp && (
+            <>
+              <div class="group-title">Memory</div>
+              <div class="group">
+                <div class="row">
+                  <span class="label">Workspace memory<span class="hint">Injects &lt;cwd&gt;/memory/MEMORY.md into conversations and re-injects when memory files change.</span></span>
+                  <Switch on={a.memory_mode === 'workspace'} onChange={(v) => set('memory_mode', v ? 'workspace' : 'off')} label="Workspace memory" />
+                </div>
+                {!isNew && a.memory_mode === 'workspace' && (
+                  <button type="button" class="row" onClick={() => navigate({ name: 'agent-memory', agentId: agentId! })}>
+                    <IconBrain width={18} height={18} class="dir-icon" />
+                    <span class="label">View memory &amp; Dream<span class="hint">Browse &lt;cwd&gt;/memory/ files and manage the consolidation schedule</span></span>
+                  </button>
+                )}
               </div>
             </>
           )}

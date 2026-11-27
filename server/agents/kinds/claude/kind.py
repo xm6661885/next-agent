@@ -16,7 +16,7 @@ class ClaudeKind:
     capabilities = dict(
         images=True, steer=True, modes=True, local_cwd=True, keepalive=False,
         edit=True, rewind=True, fork=True, btw=True, compact=True,
-        importable=True, claude_md=True, test=False, options=False, models_api=False,
+        importable=True, claude_md=True, agents_md=False, test=False, options=False, models_api=False,
         artifacts=True, genui=True,
     )
 

@@ -4,14 +4,14 @@ import { useEffect, useState } from 'preact/hooks'
 import { back, navigate } from '../../lib/router'
 import { toast, toastError } from '../../lib/store'
 import { BackButton, SecretInput, Segmented, Sheet, Switch, TopBar, confirmDialog, useScrolled } from '../../components/ui'
-import { IconArrowUp, IconCheck, IconChevronDown, IconPlus, IconRefresh, IconTrash } from '../../components/icons'
+import { IconArrowUp, IconCheck, IconChevronDown, IconPlus, IconTrash } from '../../components/icons'
 import { gcApi, KIND_LABEL, MODES, memberName, type Cand, type Group, type ListResp, type Member, type MemberKind, type Mode } from './api'
 import { PROMPT_VARS } from './Defaults'
 import { MemberAvatar } from './ui'
 
 type Draft = Pick<Group, 'name' | 'enabled' | 'mode' | 'host' | 'prompt' | 'max_hops' | 'max_rounds' | 'platform' | 'chat_id'> & { allow: string; members: Member[] }
 
-const BLANK: Draft = { name: '', enabled: true, mode: 'mention', host: '', prompt: '', max_hops: 0, max_rounds: 0, platform: '', chat_id: '', allow: '', members: [] }
+const BLANK: Draft = { name: '', enabled: true, mode: 'host', host: '', prompt: '', max_hops: 8, max_rounds: 3, platform: '', chat_id: '', allow: '', members: [] }
 const KINDS: [MemberKind, string][] = [['agent', 'Agents'], ['assistant', 'Assistants']]
 const SECRET = new Set(['secret', 'password'])
 const val = (e: Event) => (e.target as HTMLInputElement).value
@@ -33,7 +33,10 @@ export function GroupSettings({ gid }: { gid?: string }) {
   useEffect(() => {
     gcApi.list().then((r) => {
       setMeta(r)
-      if (isNew) { setOrig(JSON.stringify(BLANK)); return }
+      if (isNew) {
+        const init: Draft = { ...BLANK, max_hops: r.defaults.max_hops, max_rounds: r.defaults.max_rounds }
+        setD(init); setOrig(JSON.stringify(init)); return
+      }
       const g = r.groups.find((x) => x.id === gid)
       if (!g) return toastError(new Error('Group not found'))
       const x: Draft = {
@@ -82,10 +85,6 @@ export function GroupSettings({ gid }: { gid?: string }) {
       else { setOrig(JSON.stringify(d)); setGroup(g) }
     } catch (e) { toastError(e) } finally { setSaving(false) }
   }
-  const reset = async () => {
-    if (!await confirmDialog({ title: 'Reset the conversation?', body: 'A divider is added; the history stays visible. Members start new sessions and only see messages after the divider. Their old sessions are kept.', confirm: 'Reset' })) return
-    try { await gcApi.reset(gid!); toast('Conversation reset') } catch (e) { toastError(e) }
-  }
   const del = async () => {
     if (!await confirmDialog({ title: `Delete ${group?.name || 'group'}?`, body: 'The group and its transcript are deleted. Member sessions are kept.', confirm: 'Delete group', danger: true })) return
     try { await gcApi.remove(gid!); navigate({ name: 'groupchats' }, { replace: true }) } catch (e) { toastError(e) }
@@ -120,7 +119,7 @@ export function GroupSettings({ gid }: { gid?: string }) {
                 {d.mode === m.value && <IconCheck class="chev" style={{ color: 'var(--pink-ink)' }} />}
               </button>
             ))}
-            {d.mode === 'mention' && <label class="field"><span class="flabel">Host</span>
+            {d.mode === 'host' && <label class="field"><span class="flabel">Host</span>
               <select class="select" value={d.host} onChange={(e) => set('host', val(e))}>
                 <option value="">First member{d.members[0] ? ` (${memberName(d.members[0])})` : ''}</option>
                 {d.members.map((m) => <option key={m.id} value={m.id}>{memberName(m)}</option>)}
@@ -129,11 +128,11 @@ export function GroupSettings({ gid }: { gid?: string }) {
             </label>}
             <label class="field"><span class="flabel">Max hops</span>
               <input class="input" type="number" min={0} value={d.max_hops} onInput={(e) => set('max_hops', num(e))} />
-              <span class="fhint">Member turns per user message. 0 uses the default ({meta?.defaults.max_hops ?? 8}).</span>
+              <span class="fhint">Member turns per user message. 0 = unlimited.</span>
             </label>
             {d.mode === 'free' && <label class="field"><span class="flabel">Max rounds</span>
               <input class="input" type="number" min={0} value={d.max_rounds} onInput={(e) => set('max_rounds', num(e))} />
-              <span class="fhint">Discussion rounds per user message. 0 uses the default ({meta?.defaults.max_rounds ?? 3}).</span>
+              <span class="fhint">Discussion rounds per user message. 0 = unlimited.</span>
             </label>}
           </div>
 
@@ -208,10 +207,9 @@ export function GroupSettings({ gid }: { gid?: string }) {
             </>}
           </div>
 
-          {!isNew && <>
-            <button class="btn block" style={{ marginTop: '28px' }} onClick={reset}><IconRefresh width={18} height={18} /> Reset conversation</button>
-            <button class="btn danger block" style={{ marginTop: '12px' }} onClick={del}><IconTrash width={18} height={18} /> Delete group</button>
-          </>}
+          {!isNew && (
+            <button class="btn danger block" style={{ marginTop: '28px' }} onClick={del}><IconTrash width={18} height={18} /> Delete group</button>
+          )}
           <div style={{ height: '40px' }} />
         </div>
       </div>

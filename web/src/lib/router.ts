@@ -12,6 +12,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'agent'; agentId: string }
   | { name: 'agent-settings'; agentId: string }
+  | { name: 'agent-memory'; agentId: string }
   | { name: 'new-agent'; kind?: string }
   | { name: 'chat'; agentId: string; sessionId: string }
   | { name: 'memory' }
@@ -63,6 +64,7 @@ export function parse(path: string): Route {
   const q = new URLSearchParams(qs || '')
   if (p[0] === 'agents' && p[1] === 'new') return { name: 'new-agent', kind: q.get('kind') || undefined }
   if (p[0] === 'agents' && p[1] && p[2] === 'settings') return { name: 'agent-settings', agentId: p[1] }
+  if (p[0] === 'agents' && p[1] && p[2] === 'memory') return { name: 'agent-memory', agentId: p[1] }
   if (p[0] === 'agents' && p[1] && p[2] === 's' && p[3]) return { name: 'chat', agentId: p[1], sessionId: p[3] }
   if (p[0] === 'agents' && p[1]) return { name: 'agent', agentId: p[1] }
   if (p[0] === 'agents') return { name: 'home' }
@@ -108,6 +110,7 @@ export function href(r: Route): string {
     case 'new-agent': return r.kind ? `/agents/new?kind=${e(r.kind)}` : '/agents/new'
     case 'agent': return `/agents/${e(r.agentId)}`
     case 'agent-settings': return `/agents/${e(r.agentId)}/settings`
+    case 'agent-memory': return `/agents/${e(r.agentId)}/memory`
     case 'chat': return `/agents/${e(r.agentId)}/s/${e(r.sessionId)}`
     case 'memory': return '/more/memory'
     case 'chats': return '/chat'
@@ -197,7 +200,7 @@ export function navigate(r: Route | string, opts: { replace?: boolean; animate?:
 /** Where Back leads when there is no history entry to return to. */
 export function parentOf(r: Route): Route {
   switch (r.name) {
-    case 'chat': case 'agent-settings': return { name: 'agent', agentId: r.agentId }
+    case 'chat': case 'agent-settings': case 'agent-memory': return { name: 'agent', agentId: r.agentId }
     case 'llm-chat': case 'assistant-settings': case 'assistant-files': case 'assistant-memory': return { name: 'assistant', assistantId: r.assistantId }
     case 'assistant': case 'new-assistant': return { name: 'chats' }
     case 'automation-task': case 'automation-new': case 'automation-runs': case 'automation-run': return { name: 'automations' }

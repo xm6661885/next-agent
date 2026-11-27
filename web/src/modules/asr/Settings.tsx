@@ -78,6 +78,15 @@ export function AsrSettings({ title }: { title: string }) {
             <Switch on={s.retranscribe_on_finish} onChange={(v) => set('retranscribe_on_finish', v)} label="Retranscribe on finish" />
           </div>
         </div>
+
+        <div class="group-title">External API</div>
+        <div class="group">
+          <div class="field">
+            <span class="flabel">Speech to text endpoint</span>
+            <div class="prompt-preview selectable">{`${location.origin}/api/external/asr?base64=<BASE64>&key=<KEY>`}</div>
+            <span class="fhint">Uses the External API key in Settings &gt; General (query <code>key</code> or <code>X-API-Key</code> header) and returns plain text. Accepts GET/POST <code>base64</code>, POST raw audio file body (<code>?key=...</code>), multipart <code>file</code>, or JSON.</span>
+          </div>
+        </div>
       </>}
     </SettingsFrame>
   )

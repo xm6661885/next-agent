@@ -404,7 +404,7 @@ class AcpKind(AcpKindBase):
     capabilities = dict(
         images=True, steer=False, modes=True, local_cwd=False, keepalive=True,
         edit=False, rewind=False, fork=False, btw=False, compact=False,
-        importable=False, claude_md=False, test=True, options=True, models_api=False,
+        importable=False, claude_md=False, agents_md=False, test=True, options=True, models_api=False,
         artifacts=False, genui=False,
     )
 
@@ -420,7 +420,7 @@ class AcpStdioKind(AcpKindBase):
     capabilities = dict(
         images=True, steer=False, modes=True, local_cwd=True, keepalive=False,
         edit=False, rewind=False, fork=False, btw=False, compact=False,
-        importable=True, claude_md=False, test=True, options=True, models_api=False,
+        importable=True, claude_md=False, agents_md=False, test=True, options=True, models_api=False,
         artifacts=False, genui=False,
     )
 

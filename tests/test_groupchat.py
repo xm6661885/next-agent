@@ -58,7 +58,7 @@ def gc(tmp_path):
     return service, core.bridge
 
 
-def make(service, mode='mention', names=('Alice', 'Bob'), **values):
+def make(service, mode='host', names=('Alice', 'Bob'), **values):
     members = [Member(id=n.lower().replace(' ', '-'), kind='agent', ref='claude', name=n) for n in names]
     write(service.config, groups=[Group(id='g', name='Team', mode=mode, members=members, **values)])
     return service.room('g')
@@ -259,14 +259,49 @@ def test_telegram_ignores_bots_and_dedupes_across_bots():
     assert seen == []
 
 
-async def test_reset_keeps_history_behind_a_divider(gc):
+async def test_mention_mode_ignores_plain_and_replies_to_mention(gc):
+    service, bridge = gc
+    room = make(service, mode='mention')
+    bridge.replies = {'Alice': lambda t: 'Alice here', 'Bob': lambda t: 'Bob here @Alice'}
+    room.user_message('Just a note without mentions')
+    await settle(room)
+    assert bridge.calls == []
+    room.user_message('Hey @Bob check this')
+    await settle(room)
+    assert [c[0] for c in bridge.calls] == ['Bob', 'Alice']
+
+
+async def test_unlimited_hops_and_rounds_when_zero(gc):
+    service, bridge = gc
+    room = make(service, mode='free', max_hops=0, max_rounds=0)
+    count = {'Alice': 0, 'Bob': 0}
+    def reply(name):
+        def fn(t):
+            count[name] += 1
+            return f'{name} {count[name]}' if count[name] <= 4 else 'NO_REPLY'
+        return fn
+    bridge.replies = {'Alice': reply('Alice'), 'Bob': reply('Bob')}
+    room.user_message('Keep going')
+    await settle(room)
+    assert count == {'Alice': 5, 'Bob': 4}
+    assert all(m[2] != 'Hop limit reached' for m in texts(service))
+
+
+async def test_archive_moves_transcript_to_history(gc):
     service, bridge = gc
     room = make(service, host='alice')
     bridge.replies = {'Alice': lambda t: 'Hi'}
     room.user_message('old topic')
     await settle(room)
-    room.post('system', 'New conversation', divider=True)
+    archived = service.store.archive('g')
+    assert archived and archived['title'] == 'old topic' and archived['count'] == 2
+    assert service.store.messages('g') == []
+    hist = service.store.history_list('g')
+    assert len(hist) == 1 and hist[0]['id'] == archived['id']
+    rec = service.store.history_get('g', archived['id'])
+    assert rec and len(rec['messages']) == 2
+    assert service.store.history_delete('g', archived['id']) is True
+    assert service.store.history_list('g') == []
     room.user_message('new topic')
     await settle(room)
-    assert len(service.store.messages('g')) == 5
     assert 'new topic' in bridge.calls[-1][1] and 'old topic' not in bridge.calls[-1][1]

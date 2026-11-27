@@ -10,7 +10,7 @@ class AntigravityKind(AcpStdioKind):
     capabilities = dict(
         images=True, steer=False, modes=True, local_cwd=True, keepalive=False,
         edit=False, rewind=False, fork=False, btw=False, compact=False,
-        importable=True, claude_md=False, test=True, options=True, models_api=False,
+        importable=True, claude_md=False, agents_md=True, test=True, options=True, models_api=False,
         artifacts=False, genui=False,
     )
 

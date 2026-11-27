@@ -1,9 +1,13 @@
 """FastAPI application factory."""
 import asyncio
+import base64
+import binascii
 import hmac
 import json
 import os
 import re
+import shutil
+import tempfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,6 +56,7 @@ def create_app(data_dir=None):
     core.modules['raw_configs'] = raw_configs
     core.modules['agents'] = agents
     agents.set_core(core)
+    core.prompts.append(lambda module, aid, session: memory.prompt_for(agents, config, module, aid, session))
     core.bridge = AgentBridge(core, agents)
 
     @asynccontextmanager
@@ -91,6 +96,31 @@ def create_app(data_dir=None):
         response.delete_cookie(COOKIE)
         return response
 
+    MAX_EXTERNAL_ASR = 50 * 1024 * 1024
+
+    def require_external_key(key: str):
+        expected = config.config.server.api_key
+        if not expected: raise HTTPException(403, 'External API is disabled')
+        if not hmac.compare_digest(key.encode(), expected.encode()): raise HTTPException(401, 'Invalid key')
+
+    def decode_base64_audio(raw: str, limit: int) -> bytes:
+        cleaned = re.sub(r'^data:[^;,\s]*;base64,', '', raw.strip(), flags=re.IGNORECASE)
+        cleaned = re.sub(r'[\r\n\t]+', '', cleaned).replace(' ', '+').replace('-', '+').replace('_', '/')
+        if not cleaned:
+            raise HTTPException(400, 'audio file or base64 is required')
+        if len(cleaned) > (limit * 4 // 3) + 8:
+            raise HTTPException(413, 'Audio too large')
+        cleaned += '=' * (-len(cleaned) % 4)
+        try:
+            data = base64.b64decode(cleaned, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise HTTPException(400, 'Invalid base64 audio') from exc
+        if not data:
+            raise HTTPException(400, 'Empty audio')
+        if len(data) > limit:
+            raise HTTPException(413, 'Audio too large')
+        return data
+
     @app.api_route('/api/external/send', methods=['GET', 'POST'])
     async def external_send(request: Request):
         params = dict(request.query_params)
@@ -100,10 +130,7 @@ def create_app(data_dir=None):
                 if isinstance(body, dict): params.update({k: str(v) for k, v in body.items() if v is not None})
             else:
                 params.update({k: v for k, v in (await request.form()).items() if isinstance(v, str)})
-        expected = config.config.server.api_key
-        key = params.get('key') or request.headers.get('x-api-key', '')
-        if not expected: raise HTTPException(403, 'External API is disabled')
-        if not hmac.compare_digest(key.encode(), expected.encode()): raise HTTPException(401, 'Invalid key')
+        require_external_key(params.get('key') or request.headers.get('x-api-key', ''))
         prompt = params.get('prompt', '').strip()
         if not prompt: raise HTTPException(400, 'prompt is required')
         sid = params.get('session_id', '').strip() or None
@@ -112,6 +139,97 @@ def create_app(data_dir=None):
         try: sid = agents.external_send(params.get('agent_id', ''), prompt, sid)
         except (KeyError, StopIteration): raise HTTPException(404, 'Unknown agent or session')
         return PlainTextResponse('Message Sent', headers={'X-Session-Id': sid})
+
+    @app.api_route('/api/external/asr', methods=['GET', 'POST'])
+    async def external_asr(request: Request):
+        params = dict(request.query_params)
+        ct = (request.headers.get('content-type') or '').lower()
+        upload_file = None
+        raw_body_mode = False
+        if request.method == 'POST':
+            if 'json' in ct:
+                try:
+                    body = await request.json()
+                except ValueError as exc:
+                    raise HTTPException(400, 'Invalid JSON body') from exc
+                if isinstance(body, dict):
+                    params.update({k: str(v) for k, v in body.items() if v is not None})
+            elif 'multipart/form-data' in ct or 'application/x-www-form-urlencoded' in ct:
+                form = await request.form()
+                for k, v in form.multi_items():
+                    if isinstance(v, str):
+                        params[k] = v
+                    elif hasattr(v, 'read'):
+                        if upload_file is None or k in ('file', 'audio'):
+                            upload_file = v
+            else:
+                raw_body_mode = True
+        require_external_key(params.get('key') or request.headers.get('x-api-key', ''))
+        asr_jobs = core.modules.get('asr')
+        if not asr_jobs:
+            raise HTTPException(503, 'Speech to text module is unavailable')
+        tmp_root = paths.root / 'asr' / 'tmp'
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        work_dir = Path(tempfile.mkdtemp(prefix='ext-', dir=tmp_root))
+        try:
+            fname = params.get('filename') or getattr(upload_file, 'filename', None) or ''
+            ext = re.sub(r'[^a-z0-9]', '', Path(fname).suffix.lower())[:8] or 'bin'
+            src = work_dir / f'input.{ext}'
+            if upload_file is not None:
+                total = 0
+                with src.open('wb') as f:
+                    while chunk := await upload_file.read(65536):
+                        total += len(chunk)
+                        if total > MAX_EXTERNAL_ASR:
+                            raise HTTPException(413, 'Audio too large')
+                        f.write(chunk)
+                if not total:
+                    raise HTTPException(400, 'Empty audio')
+            elif params.get('base64', '').strip():
+                src.write_bytes(decode_base64_audio(params['base64'], MAX_EXTERNAL_ASR))
+            elif raw_body_mode:
+                if ct.startswith('text/plain'):
+                    buf = bytearray()
+                    max_b64 = (MAX_EXTERNAL_ASR * 4 // 3) + 1024
+                    async for chunk in request.stream():
+                        buf.extend(chunk)
+                        if len(buf) > max_b64:
+                            raise HTTPException(413, 'Audio too large')
+                    if not buf:
+                        raise HTTPException(400, 'audio file or base64 is required')
+                    try:
+                        raw_text = buf.decode('utf-8', errors='strict')
+                    except UnicodeDecodeError as exc:
+                        raise HTTPException(400, 'Invalid base64 audio') from exc
+                    src.write_bytes(decode_base64_audio(raw_text, MAX_EXTERNAL_ASR))
+                else:
+                    total = 0
+                    with src.open('wb') as f:
+                        async for chunk in request.stream():
+                            total += len(chunk)
+                            if total > MAX_EXTERNAL_ASR:
+                                raise HTTPException(413, 'Audio too large')
+                            f.write(chunk)
+                    if not total:
+                        raise HTTPException(400, 'audio file or base64 is required')
+            else:
+                raise HTTPException(400, 'audio file or base64 is required')
+            try:
+                text = await asr_jobs.transcribe_file(
+                    src,
+                    language=params.get('language') if 'language' in params else None,
+                    prompt=params.get('prompt') if 'prompt' in params else None,
+                )
+            except Exception as exc:
+                code = getattr(exc, 'code', None)
+                if code == 'invalid_audio':
+                    raise HTTPException(400, str(exc)) from exc
+                if code == 'not_configured':
+                    raise HTTPException(503, str(exc)) from exc
+                raise HTTPException(502, str(exc)) from exc
+            return PlainTextResponse(text)
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
 
     @app.get('/api/me')
     async def me(_: None = Depends(require)):
@@ -236,7 +354,7 @@ def create_app(data_dir=None):
 
     @app.get('/api/memory')
     async def memory_list(_: None = Depends(require)):
-        return await asyncio.to_thread(memory.listing)
+        return await asyncio.to_thread(memory.listing_with_agents, agents, config, core.modules.get('automations'))
 
     @app.get('/api/memory/file')
     async def memory_get(path: str, _: None = Depends(require)):

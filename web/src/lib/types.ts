@@ -1,6 +1,7 @@
 // Mirrors docs/protocol.md. Keep in sync with the backend.
 
 export type AgentKind = 'claude' | 'antigravity' | 'codex' | 'acp' | 'acp_stdio'
+export type MemoryMode = 'off' | 'claude' | 'workspace'
 export type SessionState = 'offline' | 'queued' | 'starting' | 'connecting' | 'idle' | 'running' | 'interrupting'
 
 export interface LastSession {
@@ -30,6 +31,7 @@ export interface AgentCapabilities {
   compact?: boolean
   importable?: boolean
   claude_md?: boolean
+  agents_md?: boolean
   test?: boolean
   options?: boolean
   models_api?: boolean
@@ -123,7 +125,7 @@ export interface Agent {
   claude_md: 'inherit' | 'custom'
   setting_sources: string[]
   tools: string[]
-  auto_memory: boolean
+  memory_mode?: MemoryMode
   allowed_tools: string[]
   disallowed_tools: string[]
   add_dirs: string[]
@@ -400,6 +402,14 @@ export interface Meta {
 
 export interface Price { input: number; output: number; cache_write: number; cache_read: number }
 
+export interface MemorySettingsConfig {
+  prompt: string
+  max_lines: number
+  max_chars: number
+  dream_prompt: string
+  dream_cron: string
+}
+
 export interface ConfigForm {
   server: { host: string; port: number; max_concurrent: number; cli_path: string; api_key: string; anthropic_base_url: string; anthropic_api_key: string }
   defaults: Defaults
@@ -412,6 +422,9 @@ export interface ConfigForm {
   default_wake_header: string
   titles: { enabled: boolean; base_url: string; api_key: string; model: string; prompt: string }
   default_title_prompt: string
+  memory: MemorySettingsConfig
+  default_memory_prompt: string
+  default_dream_prompt: string
 }
 
 export type Activity =
@@ -445,15 +458,60 @@ export interface MemoryFile {
   name: string
   size: number
   mtime: number
+  lines?: number
+  chars?: number
+  truncated?: boolean
   title?: string
   description?: string
   type?: string
+}
+
+export interface DreamStatus {
+  enabled: boolean
+  task_id: number
+  name: string
+  schedule_type: string
+  schedule_value: string | null
+  next_run_at: number | null
+  last_run_at: number | null
+  last_exit_code: number | null
+  running: boolean
+  prompt: string
+}
+
+export interface AgentMemoryListing {
+  agent_id: string
+  mode: MemoryMode
+  supported: boolean
+  root: string
+  exists: boolean
+  index: MemoryFile | null
+  limits: { max_lines: number; max_chars: number }
+  files: MemoryFile[]
+  dream: DreamStatus | null
+  dream_defaults: { cron: string; prompt: string }
+}
+
+export interface WorkspaceAgentMemory {
+  id: string
+  name: string
+  kind: AgentKind
+  avatar: string
+  order: number
+  cwd: string
+  root: string
+  exists: boolean
+  index: MemoryFile | null
+  files: MemoryFile[]
+  mtime: number
+  dream_enabled: boolean
 }
 
 export interface MemoryListing {
   root: string
   global: MemoryFile | null
   projects: { id: string; cwd: string | null; mtime: number; files: MemoryFile[] }[]
+  agents?: WorkspaceAgentMemory[]
 }
 
 export interface BuiltinSwitches { enabled: boolean; history: boolean; collab: boolean; channels: boolean; wake: boolean }

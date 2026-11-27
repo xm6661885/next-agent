@@ -80,6 +80,59 @@ class GroupStore:
         return dict(id=fid, name=path.name, mime=mime, size=path.stat().st_size, is_image=mime in IMAGE_MIMES,
                     url=f'/api/groupchat/{gid}/uploads/{fid}', path=str(path.resolve()))
 
+    def history_dir(self, gid): return self.dir(gid) / 'history'
+
+    def archive(self, gid):
+        """Move current messages to history/<hid>.json and clear the active transcript and cursors."""
+        items = list(self.messages(gid))
+        summary = None
+        if items:
+            hid = uuid4().hex
+            first_user = next((m.get('text', '').strip() for m in items if m.get('role') == 'user' and m.get('text', '').strip()), '')
+            first_any = next((m.get('text', '').strip() for m in items if m.get('text', '').strip()), '')
+            title = (first_user or first_any or 'Conversation').splitlines()[0][:80]
+            record = {
+                'id': hid,
+                'created_at': items[0].get('ts') or now(),
+                'archived_at': now(),
+                'title': title,
+                'count': len(items),
+                'messages': items,
+            }
+            atomic_write(self.history_dir(gid) / f'{hid}.json', json.dumps(record, ensure_ascii=False))
+            summary = {k: record[k] for k in ('id', 'created_at', 'archived_at', 'title', 'count')}
+        self.cache[gid] = []
+        self.save(gid)
+        state = self.state(gid)
+        state['cursors'] = {}
+        state['unread'] = False
+        self.save_state(gid)
+        return summary
+
+    def history_list(self, gid):
+        folder = self.history_dir(gid)
+        if not folder.is_dir(): return []
+        out = []
+        for path in folder.glob('*.json'):
+            try: data = json.loads(path.read_text())
+            except Exception: continue
+            out.append({k: data.get(k) for k in ('id', 'created_at', 'archived_at', 'title', 'count')})
+        return sorted(out, key=lambda x: x.get('archived_at') or '', reverse=True)
+
+    def history_get(self, gid, hid):
+        if not re.fullmatch(r'[0-9a-f]{32}', hid): return None
+        path = self.history_dir(gid) / f'{hid}.json'
+        if not path.is_file(): return None
+        try: return json.loads(path.read_text())
+        except Exception: return None
+
+    def history_delete(self, gid, hid):
+        if not re.fullmatch(r'[0-9a-f]{32}', hid): return False
+        path = self.history_dir(gid) / f'{hid}.json'
+        if not path.is_file(): return False
+        path.unlink(missing_ok=True)
+        return True
+
     def reset(self, gid):
         self.cache.pop(gid, None)
         self.states.pop(gid, None)

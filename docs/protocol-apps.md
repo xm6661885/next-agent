@@ -135,6 +135,7 @@ above. Empty arrays are returned when listing has no matches. Query strings must
 | DELETE | `/api/asr/recordings/{rid}` | No body | `{"ok":true}`. Cancels/awaits background work and removes recording under its lock; deleted work cannot recreate metadata. |
 | GET | `/api/asr/recordings/{rid}/audio` | Optional HTTP `Range` header | M4A bytes, `Content-Type: audio/mp4`, private max-age 3600. 404 until available. `Range: bytes=0-9` → 206, ten bytes and `Content-Range`; malformed/unsatisfiable range → 400/416 (Starlette). |
 | GET | `/api/asr/recordings/{rid}/export` | `fmt:string="txt"`, `txt|srt` | Streamed UTF-8 `text/plain`. 400 other format. TXT honors edits; otherwise one nonempty segment per line. SRT always uses nonempty original segments, numbered from 1, timestamps `HH:MM:SS,mmm`. |
+| GET/POST | `/api/external/asr` | External API (no cookie; uses `server.api_key` via `key` or `X-API-Key`). Audio via `base64` (query/form/JSON/`text/plain`), multipart `file`/`audio`, or raw binary POST body; optional `language`, `prompt`, `filename`. Max 50 MiB. | Synchronous UTF-8 `text/plain` transcription result (no JSON, no persisted recording). 403 disabled, 401 bad key, 400 invalid/missing audio, 413 too large, 503 ASR key missing, 502 upstream error. |
 
 Example TXT body: `Hello\n`. Example SRT body:
 

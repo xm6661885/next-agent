@@ -2,8 +2,8 @@
 
 import { authed } from './store'
 import type {
-  Agent, AgentKindInfo, AgentModes, AgentOptions, Artifact, Attachment, CodexModel,
-  ConfigForm, ConfigOption, DirListing, Importable, Item, MemoryFile, MemoryListing,
+  Agent, AgentKindInfo, AgentMemoryListing, AgentModes, AgentOptions, Artifact, Attachment, CodexModel,
+  ConfigForm, ConfigOption, DirListing, DreamStatus, Importable, Item, MemoryFile, MemoryListing,
   Meta, RunningRow, SearchHit, Session,
 } from './types'
 
@@ -95,6 +95,9 @@ export const api = {
   getClaudeMd: (id: string) => get<{ content: string; path: string; exists: boolean }>(`/api/agents/${enc(id)}/claude-md`),
   putClaudeMd: (id: string, content: string) =>
     put<{ content: string; path: string; exists: boolean }>(`/api/agents/${enc(id)}/claude-md`, { content }),
+  getAgentsMd: (id: string) => get<{ content: string; path: string; exists: boolean }>(`/api/agents/${enc(id)}/agents-md`),
+  putAgentsMd: (id: string, content: string) =>
+    put<{ content: string; path: string; exists: boolean }>(`/api/agents/${enc(id)}/agents-md`, { content }),
   testAgent: (id: string) =>
     post<{ ok: boolean; info?: Agent['info']; config_options?: ConfigOption[]; modes?: AgentModes | null; updated_at?: string | null; models?: CodexModel[]; auth_methods?: { id: string; name: string; description?: string }[]; error?: string }>(`/api/agents/${enc(id)}/test`),
   agentOptions: (id: string) => get<AgentOptions>(`/api/agents/${enc(id)}/options`),
@@ -123,6 +126,7 @@ export const api = {
   deleteSessions: (ids: string[]) => post<{ ok: boolean; deleted: string[] }>('/api/sessions/delete', { ids }),
   session: (sid: string) => get<Session>(`/api/sessions/${enc(sid)}`),
   updateSession: (sid: string, p: Partial<Pick<Session, 'title' | 'overrides'>>) => patch<Session>(`/api/sessions/${enc(sid)}`, p),
+  retitleSession: (sid: string) => post<Session>(`/api/sessions/${enc(sid)}/retitle`, {}),
   deleteSession: (sid: string, purge = false) => del<{ ok: boolean }>(`/api/sessions/${enc(sid)}${purge ? '?purge=1' : ''}`),
   markAgentRead: (aid: string) => post<{ ok: boolean; read: string[] }>(`/api/agents/${enc(aid)}/read`, {}),
   markRead: (sid: string) => post<Session>(`/api/sessions/${enc(sid)}/read`, {}),
@@ -136,7 +140,7 @@ export const api = {
 
   status: () => get<{ live: number; max_concurrent: number; queued: number; memory_mb: number }>('/api/status'),
   config: () => get<ConfigForm>('/api/config'),
-  updateConfig: (p: Partial<{ server: Partial<ConfigForm['server']>; defaults: Partial<ConfigForm['defaults']>; pricing: ConfigForm['pricing']; builtin_mcp: Partial<ConfigForm['builtin_mcp']> }>) =>
+  updateConfig: (p: Partial<{ server: Partial<ConfigForm['server']>; defaults: Partial<ConfigForm['defaults']>; pricing: ConfigForm['pricing']; builtin_mcp: Partial<ConfigForm['builtin_mcp']>; titles: Partial<ConfigForm['titles']>; memory: Partial<ConfigForm['memory']> }>) =>
     patch<ConfigForm>('/api/config', p),
   fileUrl: (sid: string, path: string, download = false) =>
     `/api/sessions/${enc(sid)}/files?path=${enc(path)}${download ? '&download=1' : ''}`,
@@ -148,4 +152,15 @@ export const api = {
   putMemoryFile: (path: string, content: string, create = false) =>
     put<MemoryFile & { content: string }>('/api/memory/file', { path, content, create }),
   deleteMemoryFile: (path: string) => del<{ ok: boolean }>(`/api/memory/file?path=${enc(path)}`),
+  agentMemory: (aid: string) => get<AgentMemoryListing>(`/api/agents/${enc(aid)}/memory`),
+  agentMemoryFile: (aid: string, path: string) =>
+    get<MemoryFile & { content: string }>(`/api/agents/${enc(aid)}/memory/file?path=${enc(path)}`),
+  putAgentMemoryFile: (aid: string, path: string, content: string, create = false) =>
+    put<MemoryFile & { content: string }>(`/api/agents/${enc(aid)}/memory/file`, { path, content, create }),
+  deleteAgentMemoryFile: (aid: string, path: string) =>
+    del<{ ok: boolean }>(`/api/agents/${enc(aid)}/memory/file?path=${enc(path)}`),
+  setAgentDream: (aid: string, body: { enabled: boolean; cron?: string; prompt?: string }) =>
+    put<{ dream: DreamStatus | null }>(`/api/agents/${enc(aid)}/memory/dream`, body),
+  runAgentDream: (aid: string) =>
+    post<{ ok: boolean; task_id?: number; run_id?: number; session_id?: string | null }>(`/api/agents/${enc(aid)}/memory/dream/run`),
 }

@@ -51,7 +51,7 @@ All JSON. Timestamps are ISO-8601 UTC strings. IDs are strings.
                                 // custom = also inject data/agents/profiles/<id>/CLAUDE.md into the system prompt append
   "setting_sources": ["user", "project", "local"],
   "tools": ["*"],               // ["*"] = all built-in tools, [] = none, else explicit base tool list
-  "auto_memory": true,          // false sets CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+  "memory_mode": "claude",      // claude: off | claude | workspace (off/workspace set CLAUDE_CODE_DISABLE_AUTO_MEMORY=1); local adapters: off | workspace
   "allowed_tools": [],
   "disallowed_tools": [],
   "add_dirs": [],
@@ -187,6 +187,7 @@ Requests never time out. They stay open until a device answers, the user interru
 | GET | `/api/groups` | | `{groups: [string]}` agent groups, in display order |
 | PUT | `/api/groups` | `{groups: [string], renames?: {old: new}}` | `{groups}`. Replaces the list (unique, non-empty, at most 40 chars, else `422`). Agents follow `renames` and clear dropped groups to `""`. Emits `agents_changed`. |
 | GET/PUT | `/api/agents/{id}/claude-md` | PUT `{content}` | `{content, path, exists}`. With `claude_md=inherit` this reads and writes `<cwd>/CLAUDE.md`. With `custom` it uses `data/agents/profiles/<id>/CLAUDE.md`. |
+| GET/PUT | `/api/agents/{id}/agents-md` | PUT `{content}` | `{content, path, exists}`. Supported for `codex` and `antigravity` agents (`capabilities.agents_md`). Reads and writes `<cwd>/AGENTS.md` (`~` expanded). |
 | GET | `/api/agents/{id}/avatar` | | image bytes (`404` if none) |
 | POST | `/api/agents/{id}/avatar` | multipart `file` (png/jpeg/webp/gif, at most 2 MB) | `Agent` (avatar = "file") |
 | GET | `/api/agents/{id}/sessions` | | `[Session]` newest `updated_at` first |
@@ -208,10 +209,16 @@ Requests never time out. They stay open until a device answers, the user interru
 | GET | `/api/temp/sessions` | | `Session[]` with `agent_id: "_temp"`, newest first |
 | POST | `/api/temp/sessions` | `{cwd: string}` (must exist; `~` expanded) | `Session`; 422 for a missing folder |
 | GET | `/api/fs/dirs?path=&hidden=0\|1` | | `{path, parent\|null, home, dirs: [{name, path, git}], recent: string[]}`; empty path = home |
-| GET | `/api/memory` | | `{root, global: MemoryFile\|null, projects: [{id, cwd\|null, mtime, files: MemoryFile[]}]}`. MemoryFile = `{path, name, size, mtime, title?, description?, type?}` (frontmatter `name` becomes `title`). Projects without memory files are omitted; newest first |
+| GET | `/api/memory` | | `{root, global: MemoryFile\|null, projects: [{id, cwd\|null, mtime, files: MemoryFile[]}], agents: [{id, name, kind, avatar, order, cwd, root, exists, index, files, mtime, dream_enabled}]}`. MemoryFile = `{path, name, size, mtime, lines?, title?, description?, type?}` (frontmatter `name` becomes `title`). Projects without memory files are omitted; newest first |
 | GET | `/api/memory/file?path=` | | MemoryFile + `content`. `path` is `CLAUDE.md` or `projects/<id>/memory/<file>.md`, else 400 |
 | PUT | `/api/memory/file` | `{path, content, create?}` | MemoryFile + `content`. `create` returns 409 if it exists; 404 if the project folder is missing |
 | DELETE | `/api/memory/file?path=` | | `{ok}` |
+| GET | `/api/agents/{id}/memory` | | `{agent_id, mode, supported, root, exists, index, limits: {max_lines, max_chars}, files: MemoryFile[], dream: DreamStatus\|null, dream_defaults: {cron, prompt}}`. `workspace` uses `<cwd>/memory/`; `claude` uses `~/.claude/projects/<encoded-cwd>/memory/`; remote TCP `acp` returns `supported: false` |
+| GET | `/api/agents/{id}/memory/file?path=` | | MemoryFile + `content` for a relative `.md` path under the agent's memory folder (400 if invalid/escaping/hidden) |
+| PUT | `/api/agents/{id}/memory/file` | `{path, content, create?}` | MemoryFile + `content`. Reconfigures live sessions and emits `memory_changed` |
+| DELETE | `/api/agents/{id}/memory/file?path=` | | `{ok}`. Removes empty parent subfolders, reconfigures live sessions and emits `memory_changed` |
+| PUT | `/api/agents/{id}/memory/dream` | `{enabled, cron?, prompt?}` | `{dream: DreamStatus\|null}`. Enabling creates/updates the recurring Automations wake task `dream-<id>`; disabling deletes it (deleting in Automations also turns Dream off) |
+| POST | `/api/agents/{id}/memory/dream/run` | | `{ok, task_id?, run_id?, session_id?}`. Runs the agent's Dream consolidation immediately (reusing the `dream-<id>` wake task when present, else starting a one-off wake session) |
 | GET | `/api/sessions/{sid}/items` | `?before=<item_id>&limit=200` | `{items, has_more}` (older history pages) |
 | POST | `/api/sessions/{sid}/uploads` | multipart `files` (no size limit besides the proxy) | `[Attachment]` |
 | GET | `/api/uploads/{sid}/{file_id}` | | file bytes (`Content-Disposition: inline`) |
@@ -227,6 +234,7 @@ Requests never time out. They stay open until a device answers, the user interru
 | GET | `/api/settings/overview` | | `{version, files: [{file, path, mtime}], modules: {agents: {agents, sessions}, chat: {assistants, providers, sessions}, workflow: {workflows, runs}}}` counts for the settings home page |
 
 | GET/POST | `/api/external/send` | `prompt`, `agent_id`, `key` (query, form or JSON; key may also be `X-API-Key`), optional `session_id` | No cookie. Plain text `Message Sent` immediately, header `X-Session-Id`. Without `session_id` a new session is created. With `session_id` (1-128 chars of `A-Za-z0-9_.@-`), an existing session of that agent is reused; an unknown id creates a new session with exactly that id. `400` bad `session_id`. `403` when `server.api_key` is empty, `401` bad key, `404` unknown agent or session owned by another agent. Per agent, external messages run strictly in order: each waits until the previous turn finishes (and until the target session is idle). |
+| GET/POST | `/api/external/asr` | `key` (query, form, JSON, or `X-API-Key`), audio via `base64` (query, form, JSON, or `text/plain` body; tolerates data URL prefix, whitespace, URL-safe alphabet, and spaces for unencoded `+`), multipart `file`/`audio`, or raw binary POST body; optional `language`, `prompt`, `filename` | No cookie. Synchronous plain-text (`text/plain; charset=utf-8`) transcription result (not JSON); does not persist a recording. Uses the same `server.api_key` as `/api/external/send` (`403` when empty, `401` bad key). `400` missing/invalid base64 or undecodable audio, `413` above 50 MiB, `503` ASR provider API key not configured, `502` upstream error. |
 
 Errors use the FastAPI `{detail}` format.
 

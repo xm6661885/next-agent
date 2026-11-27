@@ -34,7 +34,7 @@ class CodexKind(AdapterKindBase):
     capabilities = dict(
         images=True, steer=True, modes=True, local_cwd=True, keepalive=False,
         edit=False, rewind=False, fork=False, btw=False, compact=False,
-        importable=False, claude_md=False, test=True, options=False, models_api=True,
+        importable=False, claude_md=False, agents_md=True, test=True, options=False, models_api=True,
         artifacts=False, genui=False,
     )
 

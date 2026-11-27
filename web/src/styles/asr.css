@@ -8,7 +8,6 @@
 }
 @media (prefers-color-scheme: dark) { :root { --rec: #f0707f; } }
 
-.asr-home { position: relative; }
 .asr-home .page-scroll { padding-bottom: calc(var(--safe-b) + 150px); }
 .asr-home .page-scroll.with-panel-open { padding-bottom: calc(var(--safe-b) + 420px); }
 .asr-filters { display: flex; gap: 8px; margin: 12px 0 6px; }

@@ -3,12 +3,14 @@ import asyncio
 import base64
 import mimetypes
 import os
+from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from .. import memory as mem
 from ..paths import atomic_write
 from .config import TEMP_AGENT
 from .store import page_items
-from .kinds.claude import artifacts, btw
+from .kinds.claude import artifacts, btw, titles
 from .kinds.claude.history import agent_id as subagent_id, page as claude_page, subagent_items
 
 
@@ -86,6 +88,132 @@ def router(core, manager):
         atomic_write(path, content)
         return {'content': content, 'path': str(path), 'exists': True}
 
+    def _agents_md_path(agent):
+        if not manager.kind(agent.kind).capabilities.get('agents_md'):
+            raise HTTPException(400, 'AGENTS.md is only supported for Codex and Antigravity agents')
+        return Path(os.path.realpath(os.path.expanduser(agent.cwd or '~'))) / 'AGENTS.md'
+
+    @api.get('/api/agents/{aid}/agents-md')
+    async def agents_md_get(aid: str):
+        path = _agents_md_path(manager.agent(aid))
+        exists = path.is_file()
+        return {'content': path.read_text(errors='replace') if exists else '', 'path': str(path), 'exists': exists}
+
+    @api.put('/api/agents/{aid}/agents-md')
+    async def agents_md_put(aid: str, request: Request):
+        path = _agents_md_path(manager.agent(aid))
+        if not path.parent.is_dir():
+            raise HTTPException(400, 'Working directory does not exist')
+        body = await request.json()
+        content = body.get('content', '') if isinstance(body, dict) else None
+        if not isinstance(content, str):
+            raise HTTPException(422, 'content must be a string')
+        atomic_write(path, content)
+        return {'content': content, 'path': str(path), 'exists': True}
+
+    def _agent_mem_root(aid: str, *, require_workspace: bool = False):
+        if aid == TEMP_AGENT:
+            raise HTTPException(400, 'Temporary agent has no managed memory')
+        agent = manager.agent(aid)
+        supported = bool(manager.kind(agent.kind).capabilities.get('local_cwd'))
+        mode = getattr(agent, 'memory_mode', 'off') if supported else 'off'
+        if require_workspace and mode != 'workspace':
+            raise HTTPException(400, 'Workspace memory is not enabled for this agent')
+        if mode == 'off':
+            raise HTTPException(400, 'Memory is disabled for this agent')
+        base = mem.agent_memory_root(agent)
+        if base is None:
+            raise HTTPException(400, 'Memory folder is unavailable for this agent')
+        return agent, mode, base
+
+    @api.get('/api/agents/{aid}/memory')
+    async def agent_memory_list(aid: str):
+        if aid == TEMP_AGENT:
+            raise HTTPException(400, 'Temporary agent has no managed memory')
+        agent = manager.agent(aid)
+        supported = bool(manager.kind(agent.kind).capabilities.get('local_cwd'))
+        mode = getattr(agent, 'memory_mode', 'off') if supported else 'off'
+        mem_cfg = manager.config.config.memory
+        base = mem.agent_memory_root(agent) if supported else None
+        info = await asyncio.to_thread(mem.list_dir, base, mem_cfg.max_lines, mem_cfg.max_chars) if base else {
+            'root': '', 'exists': False, 'index': None, 'files': [],
+        }
+        auto = core.modules.get('automations')
+        dream = auto.get_dream(aid) if (auto and mode == 'workspace') else None
+        return {
+            'agent_id': aid,
+            'mode': mode,
+            'supported': supported,
+            'limits': {'max_lines': mem_cfg.max_lines, 'max_chars': mem_cfg.max_chars},
+            'dream': dream,
+            'dream_defaults': {
+                'cron': mem_cfg.dream_cron,
+                'prompt': mem.render_dream_prompt(mem_cfg, agent, base) if (base and mode == 'workspace') else '',
+            },
+            **info,
+        }
+
+    @api.get('/api/agents/{aid}/memory/file')
+    async def agent_memory_read(aid: str, path: str):
+        _, _, base = _agent_mem_root(aid)
+        return await asyncio.to_thread(mem.read_under, base, path)
+
+    @api.put('/api/agents/{aid}/memory/file')
+    async def agent_memory_write(aid: str, request: Request):
+        _, mode, base = _agent_mem_root(aid)
+        body = await request.json()
+        result = await asyncio.to_thread(mem.write_under, base, body.get('path', ''), body.get('content', ''), bool(body.get('create')))
+        if mode == 'workspace':
+            manager.reconfigure(aid)
+        core.emit({'type': 'memory_changed', 'module': 'agents', 'agent_id': aid})
+        return result
+
+    @api.delete('/api/agents/{aid}/memory/file')
+    async def agent_memory_delete(aid: str, path: str):
+        _, mode, base = _agent_mem_root(aid)
+        await asyncio.to_thread(mem.delete_under, base, path)
+        if mode == 'workspace':
+            manager.reconfigure(aid)
+        core.emit({'type': 'memory_changed', 'module': 'agents', 'agent_id': aid})
+        return {'ok': True}
+
+    @api.put('/api/agents/{aid}/memory/dream')
+    async def agent_memory_dream_put(aid: str, request: Request):
+        agent, _, base = _agent_mem_root(aid, require_workspace=True)
+        auto = core.modules.get('automations')
+        if not auto: raise HTTPException(503, 'Automations module is unavailable')
+        body = await request.json()
+        enabled = bool(body.get('enabled'))
+        if not enabled:
+            try: auto.disable_dream(aid)
+            except ValueError as exc: raise HTTPException(409, str(exc)) from exc
+            return {'dream': None}
+        mem_cfg = manager.config.config.memory
+        cron = str(body.get('cron') or '').strip() or mem_cfg.dream_cron
+        prompt = str(body.get('prompt') or '').strip() or mem.render_dream_prompt(mem_cfg, agent, base)
+        cwd = None if agent.kind == 'claude' else agent.cwd
+        try:
+            dream = await auto.enable_dream(aid, f'Dream: {agent.name}', prompt, cron=cron, cwd=cwd)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {'dream': dream}
+
+    @api.post('/api/agents/{aid}/memory/dream/run')
+    async def agent_memory_dream_run(aid: str):
+        agent, _, base = _agent_mem_root(aid, require_workspace=True)
+        auto = core.modules.get('automations')
+        if auto:
+            try:
+                res = await auto.run_dream_now(aid)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if res is not None:
+                return {'ok': True, **res}
+        prompt = mem.render_dream_prompt(manager.config.config.memory, agent, base)
+        cwd = None if agent.kind == 'claude' else agent.cwd
+        sid = core.bridge.start_agent(aid, prompt, cwd=cwd, title=f'Dream: {agent.name}', origin='wake')
+        return {'ok': True, 'session_id': sid}
+
     @api.post('/api/agents/{aid}/test')
     async def agent_test(aid: str):
         return await manager.test(aid)
@@ -159,6 +287,31 @@ def router(core, manager):
             if rt:
                 rt.emit({'type': 'session', 'session': manager.view(sid)})
             manager.session_state(sid)
+        return manager.view(sid)
+
+    @api.post('/api/sessions/{sid}/retitle')
+    async def session_retitle(sid: str):
+        s = manager.session(sid)
+        settings = manager.config.config.titles
+        if not (settings.enabled and settings.base_url and settings.model):
+            raise HTTPException(400, 'Auto titles are not enabled or configured')
+        items = await manager.claude_kind.runtime(sid).all_items() if s['kind'] == 'claude' else manager.items(sid)
+        text = next((str(i.get('text') or '').strip() for i in items if i.get('kind') == 'user' and str(i.get('text') or '').strip()), '')
+        if not text:
+            text = (s.get('preview') or s.get('title') or '').strip()
+        if not text:
+            raise HTTPException(400, 'No message text to generate a title from')
+        try:
+            title = await titles.generate(settings, text)
+        except Exception as exc:
+            raise HTTPException(502, f'Title generation failed: {exc}')
+        if not title:
+            raise HTTPException(502, 'Title generation returned an empty title')
+        manager.store.update(sid, title=title)
+        rt = manager.session_kind(sid).get_runtime(sid)
+        if rt:
+            rt.emit({'type': 'session', 'session': manager.view(sid)})
+        manager.session_state(sid)
         return manager.view(sid)
 
     @api.delete('/api/sessions/{sid}')

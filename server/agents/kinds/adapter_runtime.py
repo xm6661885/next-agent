@@ -1,6 +1,7 @@
 """Shared session coordinator & WebSocket handler for adapter-based kinds (Antigravity, ACP, ACP stdio, Codex)."""
 import asyncio
 import copy
+import logging
 import time
 from collections import deque
 from contextlib import suppress
@@ -12,7 +13,9 @@ from ..config import now, stamp
 from ..store import page_items
 from .adapter_items import Items
 from .base import TurnEnded, TurnError
+from .claude import titles
 
+log = logging.getLogger(__name__)
 RETRY_MAX = 30  # seconds; cap for keepalive reconnect backoff
 
 
@@ -32,6 +35,7 @@ class AdapterSessionRuntime:
         self.running_since = None
         self.last_activity = time.monotonic()
         self.flush_handle = self.warm_future = self.last_future = None
+        self.title_tasks = set()
         self.steered = []
         self.retry_at, self.retry_delay = None, 1
         self.injected_prompt = ''
@@ -110,11 +114,28 @@ class AdapterSessionRuntime:
         item = self.items.add('user', text=text, attachments=attachments, pending=True, queued=queued, client_id=client_id)
         if not self.session['title'] and (text or attachments):
             self.session_changed(title=(text or attachments[0]['name'])[:60])
+            self.auto_title(text)
         payload = dict(item=item, text=text, attachments=attachments, steer=steer, model=model, effort=effort, now=now)
         future = self.submit('send', payload)
         future.item_id = item['id']
         self.last_future = future
         return future
+
+    def auto_title(self, text):
+        """Replace the first-message title with a generated one when [titles] is on; a rename in between wins."""
+        settings = self.manager.config.config.titles
+        if not settings.enabled or not text.strip(): return
+        fallback = self.session['title']
+        async def run():
+            try: title = await titles.generate(settings, text)
+            except Exception as exc:
+                log.warning('Title generation failed: %s', exc)
+                return
+            if title and self.session.get('title') == fallback and self.sid in self.manager.store.sessions:
+                self.session_changed(title=title)
+        task = asyncio.create_task(run())
+        self.title_tasks.add(task)
+        task.add_done_callback(self.title_tasks.discard)
 
     async def ask_permission(self, tool, options, native_id=None):
         return await self.ask('permission', dict(tool_call=tool, options=options), native_id)

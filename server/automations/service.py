@@ -168,6 +168,67 @@ class Automations:
         else: self.db.update_task(task_id, enabled=0, next_run_at=None)
         self.emit()
 
+    # ---- memory dream wake tasks ----
+    @staticmethod
+    def dream_name(agent_id):
+        return f'dream-{agent_id}'
+
+    def _dream_row(self, agent_id):
+        task = self.db.get_task_by_name(self.dream_name(agent_id))
+        if not task or task.get('action') != 'wake': return None
+        try: wake = json.loads(task['wake'] or '{}')
+        except ValueError: return None
+        return task if wake.get('agent_id') == agent_id else None
+
+    def get_dream(self, agent_id):
+        task = self._dream_row(agent_id)
+        if not task: return None
+        full = next((t for t in self.db.list_tasks() if t['id'] == task['id']), task)
+        row = view(full, self.wake_running)
+        return {
+            'enabled': bool(row['enabled']),
+            'task_id': row['id'],
+            'name': row['name'],
+            'schedule_type': row['schedule_type'],
+            'schedule_value': row['schedule_value'],
+            'next_run_at': row.get('next_run_at'),
+            'last_run_at': row.get('last_run_at'),
+            'last_exit_code': row.get('last_exit_code'),
+            'running': row['running'],
+            'prompt': (row.get('wake') or {}).get('prompt', ''),
+        }
+
+    async def enable_dream(self, agent_id, title, prompt, *, cron, cwd=None):
+        existing = self._dream_row(agent_id)
+        wake = dict(agent_id=agent_id, prompt=prompt, cwd=cwd)
+        if existing:
+            self.update_wake(agent_id, existing['id'], title=title, wake=wake, timing=(None, None, cron))
+        else:
+            await self.create(CreateTask(
+                name=self.dream_name(agent_id), action='wake', description=title,
+                task_kind='recurring', schedule_type='cron', schedule_value=cron,
+                enabled=True, wake=wake,
+            ))
+        return self.get_dream(agent_id)
+
+    def disable_dream(self, agent_id):
+        existing = self._dream_row(agent_id)
+        if not existing: return False
+        if existing['running_pid'] or self.busy(existing['id']):
+            raise ValueError('Dream task is currently running')
+        self.db.delete_task(existing['id'])
+        self.emit()
+        return True
+
+    async def run_dream_now(self, agent_id):
+        existing = self._dream_row(agent_id)
+        if not existing: return None
+        if existing['running_pid'] or self.busy(existing['id']):
+            raise ValueError('Dream task is already running')
+        run_id = await self.fire(existing, 'manual')
+        run = self.db.get_run(run_id) if run_id is not None else None
+        return {'task_id': existing['id'], 'run_id': run_id, 'session_id': run['session_id'] if run else None}
+
     def update_wake(self, agent_id, task_id, *, title=None, wake=None, timing=None):
         """Edit a pending/enabled wake. timing: (at, every, cron) from the wake tools, or None to keep the schedule."""
         task = next((t for t in self.list_wakes(agent_id) if t['id'] == task_id), None)

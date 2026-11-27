@@ -9,7 +9,7 @@ import { sessionCache } from './AgentPage'
 import { Avatar, Crab, Spark } from '../../components/crab'
 import {
   IconArrowUp, IconBolt, IconChat, IconCode, IconEdit, IconFolder, IconGlobe,
-  IconGrip, IconMoon, IconPlus, IconSort, IconTag, IconTerminal, IconTrash,
+  IconGrip, IconMoon, IconPlus, IconRefresh, IconSort, IconTag, IconTerminal, IconTrash,
 } from '../../components/icons'
 import { DirPicker } from '../../components/DirPicker'
 import { Segmented, Sheet, TopBar, confirmDialog, promptDialog, useScrolled } from '../../components/ui'
@@ -454,6 +454,14 @@ function TempSessions() {
     if (t === null || !t.trim()) return
     try { await api.updateSession(s.id, { title: t.trim() }); reload() } catch (e) { toastError(e) }
   }
+  const retitle = async (s: Session) => {
+    setMenuFor(null)
+    try {
+      const n = await api.retitleSession(s.id)
+      setList((l) => (l || []).map((x) => (x.id === n.id ? n : x)))
+      toast('Title updated')
+    } catch (e) { toastError(e) }
+  }
   const sleep = async (s: Session) => {
     setMenuFor(null)
     try { await api.sleepSession(s.id); toast('Put to sleep') } catch (e) { toastError(e) }
@@ -497,6 +505,7 @@ function TempSessions() {
         {menuFor && (
           <div class="menu">
             <button onClick={() => rename(menuFor)}><IconEdit /> Rename</button>
+            <button onClick={() => retitle(menuFor)}><IconRefresh /> Regenerate title</button>
             {menuFor.state !== 'offline' && <button onClick={() => sleep(menuFor)}><IconMoon /> Put to sleep (idle)</button>}
             <button class="danger" onClick={() => remove(menuFor)}><IconTrash /> Delete</button>
           </div>

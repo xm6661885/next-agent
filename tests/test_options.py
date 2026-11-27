@@ -95,11 +95,15 @@ def test_thinking_and_fallback_follow_global(tmp_path):
     assert opts.thinking=={'type':'disabled'} and opts.fallback_model=='sonnet' and opts.effort=='low'
 
 def test_api_env_tools_and_memory(tmp_path):
-    agent=Agent(id='a',name='A',cwd=str(tmp_path),tools=[],auto_memory=False,env={'X':'1'})
+    agent=Agent(id='a',name='A',cwd=str(tmp_path),tools=[],memory_mode='off',env={'X':'1'})
     cfg=ServerConfig(password_hash='***',anthropic_base_url='https://api.example',anthropic_api_key='sk')
     opts=build_options(agent,{},Defaults(),cfg,None)
     assert opts.tools==[]
     assert opts.env=={'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1','ANTHROPIC_BASE_URL':'https://api.example','ANTHROPIC_API_KEY':'sk','X':'1'}
+    agent.memory_mode='workspace'
+    assert build_options(agent,{},Defaults(),cfg,None).env['CLAUDE_CODE_DISABLE_AUTO_MEMORY']=='1'
+    agent.memory_mode='claude'
+    assert build_options(agent,{},Defaults(),cfg,None).env['CLAUDE_CODE_DISABLE_AUTO_MEMORY']=='0'
     agent.tools=['Read']
     assert build_options(agent,{},Defaults(),cfg,None).tools==['Read']
 

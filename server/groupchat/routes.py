@@ -88,6 +88,9 @@ def router(core, service):
     async def create(request: Request):
         data = await body(request)
         data['members'] = members(data.get('members', []))
+        defs = service.config.data.defaults
+        data.setdefault('max_hops', defs.max_hops)
+        data.setdefault('max_rounds', defs.max_rounds)
         taken = {g.id for g in service.config.data.groups}
         order = max((g.order for g in service.config.data.groups), default=-1) + 1
         group = build({'order': order, **data, 'id': slug(data.get('name') or 'group', taken)})
@@ -113,13 +116,33 @@ def router(core, service):
 
     @api.post('/api/groupchat/{gid}/reset')
     async def reset(gid: str):
-        """Keep the transcript; post a divider. Members start new sessions and only see messages after it."""
+        """Archive the current transcript to history, clear the dialog, and reset member sessions."""
         group = find(gid)
         room = service.room(gid)
         await room.stop()
         cleared = group.model_copy(update={'members': [m.model_copy(update={'session_id': ''}) for m in group.members]})
         await save([cleared if g.id == gid else g for g in service.config.data.groups])
-        room.post('system', 'New conversation', divider=True)
+        archived = service.store.archive(gid)
+        room.emit(room.snapshot())
+        service.changed()
+        return {'ok': True, 'archived': archived}
+
+    @api.get('/api/groupchat/{gid}/history')
+    async def history_list(gid: str):
+        find(gid)
+        return {'history': service.store.history_list(gid)}
+
+    @api.get('/api/groupchat/{gid}/history/{hid}')
+    async def history_get(gid: str, hid: str):
+        find(gid)
+        record = service.store.history_get(gid, hid)
+        if not record: raise HTTPException(404, 'History not found')
+        return record
+
+    @api.delete('/api/groupchat/{gid}/history/{hid}')
+    async def history_delete(gid: str, hid: str):
+        find(gid)
+        if not service.store.history_delete(gid, hid): raise HTTPException(404, 'History not found')
         return {'ok': True}
 
     @api.get('/api/groupchat/{gid}/messages')

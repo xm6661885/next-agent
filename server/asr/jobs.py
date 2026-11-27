@@ -1,6 +1,9 @@
 """Live finalization, full transcription and restart recovery."""
 import asyncio
+import shutil
+import tempfile
 import time
+from pathlib import Path
 from . import transcribe as tr
 
 PIECE_SEC = 60.0
@@ -149,3 +152,51 @@ class AsrJobs:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def transcribe_file(self, src: Path, *, language: str | None = None, prompt: str | None = None) -> str:
+        """Synchronously transcribe an arbitrary audio file and return plain text without persisting a recording."""
+        cfg = self.config.data
+        updates = {}
+        if language is not None:
+            updates['language'] = language.strip()
+        if prompt is not None:
+            updates['prompt'] = prompt
+        if updates:
+            cfg = cfg.model_copy(update=updates)
+        if not cfg.api_key:
+            err = tr.TranscribeError('ASR API key not configured (Settings > Speech to text)')
+            err.code = 'not_configured'
+            raise err
+        tmp_root = self.store.recordings.parent / 'tmp'
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        work_dir = Path(tempfile.mkdtemp(prefix='asr-', dir=tmp_root))
+        work = work_dir / 'work.wav'
+        try:
+            try:
+                await tr.run('ffmpeg', '-nostdin', '-y', '-v', 'error', '-i', str(src), '-vn', '-ac', '1',
+                             '-ar', '16000', '-c:a', 'pcm_s16le', str(work))
+            except tr.TranscribeError as exc:
+                err = tr.TranscribeError(f'Invalid or unsupported audio: {exc}')
+                err.code = 'invalid_audio'
+                raise err from exc
+            total = await tr.duration(work) or await tr.duration(src)
+            pieces = await tr.plan_pieces(work, total, PIECE_SEC)
+            if len(pieces) <= 1:
+                if tr.is_silent(work):
+                    return ''
+                return await tr.transcribe(work, cfg, '')
+            texts, prev = [], ''
+            for i, (a, b) in enumerate(pieces):
+                piece = work_dir / f'piece-{i}.wav'
+                try:
+                    await tr.slice_wav(work, piece, a, b)
+                    if not tr.is_silent(piece):
+                        part = await tr.transcribe(piece, cfg, prev[-200:])
+                        if part:
+                            texts.append(part)
+                            prev = part
+                finally:
+                    piece.unlink(missing_ok=True)
+            return '\n'.join(texts)
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)

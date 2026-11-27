@@ -24,12 +24,12 @@ export function GroupchatDefaults({ title }: { title: string }) {
       {!d ? <div class="skeleton" style={{ height: '160px', borderRadius: '20px' }} /> : <>
         <div class="group">
           <label class="field"><span class="flabel">Max hops</span>
-            <input class="input" type="number" min={1} value={d.max_hops} onInput={(e) => setD({ ...d, max_hops: num(e) })} />
-            <span class="fhint">Member turns per user message, in every mode. Groups can override it.</span>
+            <input class="input" type="number" min={0} value={d.max_hops} onInput={(e) => setD({ ...d, max_hops: num(e) })} />
+            <span class="fhint">Default member turns per user message for new groups. 0 = unlimited.</span>
           </label>
           <label class="field"><span class="flabel">Max rounds</span>
-            <input class="input" type="number" min={1} value={d.max_rounds} onInput={(e) => setD({ ...d, max_rounds: num(e) })} />
-            <span class="fhint">Free mode: rounds of discussion per user message.</span>
+            <input class="input" type="number" min={0} value={d.max_rounds} onInput={(e) => setD({ ...d, max_rounds: num(e) })} />
+            <span class="fhint">Free mode: default discussion rounds per user message for new groups. 0 = unlimited.</span>
           </label>
           <div class="field"><span class="flabel">Default group prompt</span>
             <textarea class="textarea mono" rows={12} value={d.prompt || def} spellcheck={false}

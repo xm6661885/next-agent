@@ -9,6 +9,7 @@ import { Home } from './Home'
 import { AgentPage } from './AgentPage'
 import { AgentSettings as ClaudeAgentSettings } from './AgentSettings'
 import { AdapterAgentSettings } from './AdapterAgentSettings'
+import { AgentMemory } from './AgentMemory'
 import { Memory } from './Memory'
 import { Chat as ClaudeChat } from './chat/Chat'
 import { AdapterChat } from './adapter-chat/Chat'
@@ -52,6 +53,7 @@ export function AgentsRoute(r: Route) {
     case 'home': return <Home />
     case 'agent': return <AgentPage agentId={r.agentId} />
     case 'agent-settings': return <UnifiedAgentSettings agentId={r.agentId} />
+    case 'agent-memory': return <AgentMemory agentId={r.agentId} />
     case 'new-agent': return <UnifiedAgentSettings kind={r.kind} />
     case 'chat': return <UnifiedChat agentId={r.agentId} sessionId={r.sessionId} />
     case 'memory': return <Memory />
@@ -60,7 +62,7 @@ export function AgentsRoute(r: Route) {
 }
 
 export function agentsSplit(r: Route) {
-  if (r.name !== 'agent' && r.name !== 'chat' && r.name !== 'agent-settings') return null
+  if (r.name !== 'agent' && r.name !== 'chat' && r.name !== 'agent-settings' && r.name !== 'agent-memory') return null
   return (
     <div class="split">
       <div class="split-side" key={`side:${r.agentId}`}><AgentPage agentId={r.agentId} /></div>
@@ -69,7 +71,9 @@ export function agentsSplit(r: Route) {
           ? <div key={r.sessionId} class="route enter-fade"><UnifiedChat agentId={r.agentId} sessionId={r.sessionId} /></div>
           : r.name === 'agent-settings'
             ? <div key="settings" class="route enter-fade"><UnifiedAgentSettings agentId={r.agentId} /></div>
-            : <div class="split-empty">Pick a conversation</div>}
+            : r.name === 'agent-memory'
+              ? <div key="memory" class="route enter-fade"><AgentMemory agentId={r.agentId} /></div>
+              : <div class="split-empty">Pick a conversation</div>}
       </div>
     </div>
   )

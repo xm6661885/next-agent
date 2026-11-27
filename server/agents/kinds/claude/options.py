@@ -34,7 +34,7 @@ def build_options(agent, session, defaults, server_cfg, can_use_tool, resume=Non
     elif eff['thinking']=='enabled': thinking={'type':'enabled','budget_tokens':eff['thinking_budget'] or 8000}
     elif eff['thinking']=='disabled': thinking={'type':'disabled'}
     sources = list(agent.setting_sources)
-    env = {'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'0' if agent.auto_memory else '1'}
+    env = {'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'0' if agent.memory_mode=='claude' else '1'}
     if server_cfg.anthropic_base_url: env['ANTHROPIC_BASE_URL']=server_cfg.anthropic_base_url
     if server_cfg.anthropic_api_key: env['ANTHROPIC_API_KEY']=server_cfg.anthropic_api_key
     env.update(agent.env)

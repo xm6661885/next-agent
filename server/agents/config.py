@@ -9,7 +9,7 @@ EFFORT_VALUES = ('low', 'medium', 'high', 'xhigh', 'max')
 THINKING_VALUES = ('adaptive', 'enabled', 'disabled')
 AVATAR_VALUES = ('file', 'crab:pink', 'crab:orange', 'crab:blue', 'crab:green', 'crab:purple', 'crab:gray')
 TEMP_AGENT = '_temp'
-DEFAULT_TITLE_PROMPT = ('Write only a short title for this conversation, at most 30 characters, '
+DEFAULT_TITLE_PROMPT = ('Write only a short title for this conversation, at most 15 characters, '
                         'in the language of the message.')
 
 DEFAULT_FILE_OUTPUT_PROMPT = '''# Sharing files with the user
@@ -191,7 +191,7 @@ class ClaudeSettings(BaseModel):
     claude_md: str = 'inherit'
     setting_sources: list[str] = Field(default_factory=lambda: ['user', 'project', 'local'])
     tools: list[str] = Field(default_factory=lambda: ['*'])
-    auto_memory: StrictBool = True
+    memory_mode: Literal['off', 'claude', 'workspace'] = 'claude'
     allowed_tools: list[str] = Field(default_factory=list)
     disallowed_tools: list[str] = Field(default_factory=list)
     add_dirs: list[str] = Field(default_factory=list)
@@ -306,6 +306,7 @@ class AntigravityAgent(AgentCommon):
     dangerously_skip_permissions: StrictBool = False
     add_dirs: list[str] = Field(default_factory=list)
     system_prompt: str = ''
+    memory_mode: Literal['off', 'workspace'] = 'off'
     config_defaults: dict[str, str | bool] = Field(default_factory=dict)
     mode_default: str = ''
     mcp_servers: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -351,6 +352,7 @@ class AcpStdioAgent(AgentCommon):
     cwd: str = '~'
     add_dirs: list[str] = Field(default_factory=list)
     system_prompt: str = ''
+    memory_mode: Literal['off', 'workspace'] = 'off'
     config_defaults: dict[str, str | bool] = Field(default_factory=dict)
     mode_default: str = ''
     mcp_servers: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -375,6 +377,7 @@ class CodexAgent(AgentCommon):
     effort: str = ''
     mode: Literal['full-access', 'auto', 'read-only'] = 'full-access'
     instructions: str = ''
+    memory_mode: Literal['off', 'workspace'] = 'off'
     builtin_tools: StrictBool = False
 
     @field_validator('env')

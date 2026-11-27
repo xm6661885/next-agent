@@ -58,13 +58,14 @@ hand-offs apply). Otherwise:
 
 | mode | rule |
 |---|---|
-| `mention` (default) | The `host` speaks (empty host = first member). After a member's reply, members it @mentions (not itself, not already queued) are queued in order. |
+| `host` (default) | The `host` speaks (empty host = first member). After a member's reply, members it @mentions (not itself, not already queued) are queued in order. |
+| `mention` | Plain user messages get no reply. Members only speak when @mentioned (and @ hand-offs apply). |
 | `sequential` | All members speak once, in member order. Each sees the replies before it. |
-| `parallel` | All members start at once on the same delta; replies are posted in finish order (a finished reply moves to the end of the transcript: `remove` then `message` events). At most `max_hops` members run. |
-| `free` | Rounds of all members in order; each may reply or stay silent (`NO_REPLY`). Stops after a round where everyone stayed silent, or after `max_rounds` rounds. |
+| `parallel` | All members start at once on the same delta; replies are posted in finish order (a finished reply moves to the end of the transcript: `remove` then `message` events). When `max_hops > 0`, at most `max_hops` members run. |
+| `free` | Rounds of all members in order; each may reply or stay silent (`NO_REPLY`). Stops after a round where everyone stayed silent, or after `max_rounds` rounds (`0` = unlimited). |
 
-`max_hops` (default 8) caps member turns per user message in every mode; on reaching it a system message
-`Hop limit reached` is posted and the rest of the queue is dropped. `@` hand-offs only queue in `mention` mode
+`max_hops` (default 8; `0` = unlimited) caps member turns per user message in every mode; on reaching it a system message
+`Hop limit reached` is posted and the rest of the queue is dropped. `@` hand-offs only queue in `host` / `mention` modes
 (and after an explicit user mention).
 
 Mode sentences for `{mode}`: `MODES` in `server/groupchat/config.py`. Mention mode explains @Name hand-offs; the
@@ -101,18 +102,18 @@ group chat.
 ```toml
 [defaults]
 prompt = ""          # "" = built-in template
-max_hops = 8
-max_rounds = 3       # free mode
+max_hops = 8         # 0 = unlimited
+max_rounds = 3       # free mode; 0 = unlimited
 
 [[groups]]
 id = "design"        # slug, fixed after creation
 name = "Design review"
 enabled = true
-mode = "mention"     # mention | sequential | parallel | free
-host = "alice"       # member id; mention mode
+mode = "host"        # host | mention | sequential | parallel | free
+host = "alice"       # member id; host mode
 prompt = ""          # "" = defaults.prompt
-max_hops = 0         # 0 = defaults
-max_rounds = 0       # 0 = defaults
+max_hops = 8         # 0 = unlimited
+max_rounds = 3       # 0 = unlimited
 platform = ""        # "" (web only) | telegram
 chat_id = ""         # one IM chat id (no wildcards); "" = learned from the first allowed message. Other chats get "This bot belongs to ..." once
 allow_from = []      # IM user ids allowed to talk; "*" = everyone; empty = nobody
@@ -136,6 +137,7 @@ token = "..."
   A delta stops at another member's unfinished (`streaming`) message, so the cursor never skips it.
 - On restart, `streaming` messages become `stopped` (removed when empty).
 - `uploads/`: files sent to the group.
+- `history/<hid>.json`: archived conversations created on reset (`{id, created_at, archived_at, title, count, messages}`).
 
 `Message`:
 ```jsonc
@@ -158,7 +160,10 @@ A member message is created with `status: "streaming"` when its turn starts and 
 | POST | `/api/groupchat` | editable fields | `Group` |
 | PATCH | `/api/groupchat/{gid}` | editable fields (`members` replaces the list; keep `id`/`session_id` of kept members) | `Group` |
 | DELETE | `/api/groupchat/{gid}` | | `{ok}` (backing sessions are kept) |
-| POST | `/api/groupchat/{gid}/reset` | | `{ok}`: stops the group, clears members' `session_id` and posts a system message `{text: "New conversation", divider: true}`. History stays; deltas never include messages before the last divider. |
+| POST | `/api/groupchat/{gid}/reset` | | `{ok, archived}`: stops the group, clears members' `session_id`, archives the current transcript to `history/`, clears the active transcript, and broadcasts a fresh `snapshot`. |
+| GET | `/api/groupchat/{gid}/history` | | `{history: [{id, created_at, archived_at, title, count}]}` (newest first) |
+| GET | `/api/groupchat/{gid}/history/{hid}` | | `{id, created_at, archived_at, title, count, messages}` |
+| DELETE | `/api/groupchat/{gid}/history/{hid}` | | `{ok}` |
 | GET | `/api/groupchat/{gid}/messages?before=<id>&limit=100` | | `{messages, has_more}` (oldest first) |
 | POST | `/api/groupchat/{gid}/messages` | `{text, attachments: [upload id]}` | `Message` (`/stop ...` text is a command: `{ok}`) |
 | POST | `/api/groupchat/{gid}/uploads` | multipart `file` | attachment |

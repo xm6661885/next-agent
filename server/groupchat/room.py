@@ -187,21 +187,24 @@ class Room:
             self.status()
 
     async def process(self, message, addressed):
-        group, defaults = self.group, self.service.config.data.defaults
+        group = self.group
         members = [m.id for m in group.members]
         if not members: return
-        self.halted, self.hops, self.limit = False, 0, group.max_hops or defaults.max_hops
+        self.halted, self.hops, self.limit = False, 0, group.max_hops
         named = list(dict.fromkeys(self.mentions(message['text']) + [m for m in addressed if m in members]))
         if named: return await self.chain(named, True)
-        if group.mode == 'mention': return await self.chain([group.host if group.host in members else members[0]], True)
+        if group.mode == 'host': return await self.chain([group.host if group.host in members else members[0]], True)
+        if group.mode == 'mention': return
         if group.mode == 'sequential': return await self.chain(members, False)
         if group.mode == 'parallel':
-            batch = members[:self.limit]
+            batch = members[:self.limit] if self.limit > 0 else list(members)
             self.hops = len(batch)
             await asyncio.gather(*(self.turn(m, parallel=True) for m in batch))
             if len(members) > len(batch) and not self.halted: self.post('system', 'Hop limit reached')
             return
-        for _ in range(group.max_rounds or defaults.max_rounds):
+        rounds, r = group.max_rounds, 0
+        while rounds == 0 or r < rounds:
+            r += 1
             self.queue, spoke = list(members), False
             self.status()
             while self.queue:
@@ -210,7 +213,7 @@ class Room:
             if not spoke or self.halted: return
 
     def hop(self):
-        if self.hops >= self.limit:
+        if self.limit > 0 and self.hops >= self.limit:
             self.queue.clear()
             self.post('system', 'Hop limit reached')
             return False
